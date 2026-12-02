@@ -8,12 +8,14 @@ from sdf_toolkit.io.annotate import annotate_verilog
 from sdf_toolkit.io.sdfparse import emit, parse
 from sdf_toolkit.io.transport import annotate_transport
 from sdf_toolkit.io.writer import emit_sdf
-from sdf_toolkit.io.yosys import AnnotationError, YosysError
+from sdf_toolkit.io.yosys import AnnotationError, NetIndex, NetlistError, YosysError
 from sdf_toolkit.parser import parse_sdf, parse_sdf_file
 
 __all__ = [
     # yosys, annotate, transport
     "AnnotationError",
+    "NetIndex",
+    "NetlistError",
     "YosysError",
     "annotate_transport",
     "annotate_verilog",

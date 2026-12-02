@@ -1,7 +1,8 @@
 """How SDF entries become timing-graph arcs."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
@@ -14,12 +15,15 @@ from sdf_toolkit.core.pathgraph import (
     ConditionalPinDelayError,
     IncrementWithoutBaseError,
     NetDelayError,
+    NetlistMismatchError,
     TimingEdge,
     TimingGraph,
+    TimingGraphError,
     UnplacedDeviceDelayError,
     WildcardInstanceError,
 )
 from sdf_toolkit.core.values import DelayValues, Values
+from sdf_toolkit.io.yosys import NetIndex, NetlistError, YosysJson
 from sdf_toolkit.parser.parser import parse_sdf
 
 _A, _Y, _Z = PortSpec("A"), PortSpec("Y"), PortSpec("Z")
@@ -473,3 +477,200 @@ class TestEntriesWithoutArcs:
         sdf = parse_sdf(_buffer_sdf("(DELAY (ABSOLUTE (NETDELAY n1 (1))))"))
         with pytest.raises(NetDelayError, match="NETDELAY n1"):
             TimingGraph(sdf)
+
+
+def _cell(cell_type: str, **connections: tuple[str, list[int | str]]) -> object:
+    return {
+        "hide_name": 0,
+        "type": cell_type,
+        "parameters": {},
+        "attributes": {},
+        "port_directions": {port: d for port, (d, _) in connections.items()},
+        "connections": {port: bits for port, (_, bits) in connections.items()},
+    }
+
+
+def _module(
+    ports: Mapping[str, object] | None = None, cells: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    return {
+        "attributes": {},
+        "ports": ports or {},
+        "cells": cells or {},
+        "netnames": {},
+    }
+
+
+def _design(cells: dict[str, object], **ports: dict[str, object]) -> YosysJson:
+    library = {
+        "BUF": _module(
+            {
+                "A": {"direction": "input", "bits": [2]},
+                "Y": {"direction": "output", "bits": [3]},
+            }
+        ),
+        "INV_BA": _module(
+            {
+                "A": {"direction": "input", "bits": [2]},
+                "Y": {"direction": "output", "bits": [3]},
+            }
+        ),
+        "BUS": _module(
+            {
+                "P": {"direction": "input", "bits": [2, 3], "offset": 1},
+                "Y": {"direction": "output", "bits": [4]},
+            }
+        ),
+    }
+    top = _module(ports, cells)
+    return cast("YosysJson", {"creator": "test", "modules": {"top": top, **library}})
+
+
+def _chain(load: str, load_type: str, load_input: str) -> YosysJson:
+    """``u0.Y`` drives input *load_input* of the cell *load* on bit 3."""
+    input_bits: list[int | str] = [3] if load_type == "BUF" else ["0", 3]
+    return _design(
+        {
+            "u0": _cell("BUF", A=("input", [2]), Y=("output", [3])),
+            load: _cell(
+                load_type, **{load_input: ("input", input_bits)}, Y=("output", [4])
+            ),
+        }
+    )
+
+
+class TestNetArcs:
+    @pytest.mark.parametrize(
+        ("load", "load_type", "load_input", "instance", "pin"),
+        [
+            pytest.param("u1", "BUF", "A", "u1", "A", id="bare"),
+            pytest.param("g[0].u1", "BUF", "A", r"g\[0\]\.u1", "A", id="escaped"),
+            pytest.param("u1", "BUS", "P", "u1", "P[2]", id="declared-bus-index"),
+        ],
+    )
+    def test_net_joins_driver_to_port_delayed_sink(
+        self, load: str, load_type: str, load_input: str, instance: str, pin: str
+    ) -> None:
+        sdf = parse_sdf(
+            "(DELAYFILE (DIVIDER /)"
+            ' (CELL (CELLTYPE "BUF") (INSTANCE u0) (DELAY (ABSOLUTE (IOPATH A Y (1)))))'
+            f' (CELL (CELLTYPE "{load_type}") (INSTANCE {instance})'
+            f" (DELAY (ABSOLUTE (PORT {pin} (2)) (IOPATH {pin} Y (3))))))"
+        )
+        nets = NetIndex.of(_chain(load, load_type, load_input), top="top")
+        assert _delay(TimingGraph(sdf, nets=nets), "u0/A", f"{instance}/Y") == 6
+
+    def test_interconnect_replaces_the_net_arc(self) -> None:
+        sdf = parse_sdf(
+            "(DELAYFILE (DIVIDER /)"
+            ' (CELL (CELLTYPE "top") (INSTANCE)'
+            " (DELAY (ABSOLUTE (INTERCONNECT u0/Y u1/A (5))))))"
+        )
+        nets = NetIndex.of(_chain("u1", "BUF", "A"), top="top")
+        arcs = [
+            (e.source, e.sink, e.delay.rvalues[0].max)
+            for e in TimingGraph(sdf, nets=nets).edges()
+        ]
+        assert arcs == [("u0/Y", "u1/A", Decimal(5))]
+
+    def test_module_input_bit_drives_its_sinks(self) -> None:
+        design = _design(
+            {"u0": _cell("BUF", A=("input", [9]), Y=("output", [3]))},
+            d={"direction": "input", "bits": [8, 9]},
+            q={"direction": "output", "bits": [3]},
+        )
+        sdf = parse_sdf('(DELAYFILE (DIVIDER /) (CELL (CELLTYPE "BUF") (INSTANCE u0)))')
+        graph = TimingGraph(sdf, nets=NetIndex.of(design, top="top"))
+        assert {(e.source, e.sink) for e in graph.edges()} == {
+            ("d[1]", "u0/A"),
+            ("u0/Y", "q"),
+        }
+
+    @pytest.mark.parametrize(
+        ("zero_delay_cells", "delay"),
+        [
+            pytest.param(frozenset({"INV_BA"}), Decimal(4), id="listed"),
+            pytest.param(frozenset(), None, id="unlisted"),
+        ],
+    )
+    def test_zero_delay_cell_passes_inputs_to_outputs(
+        self, zero_delay_cells: frozenset[str], delay: Decimal | None
+    ) -> None:
+        design = _design(
+            {
+                "u0": _cell("BUF", A=("input", [2]), Y=("output", [3])),
+                "inv": _cell("INV_BA", A=("input", [3]), Y=("output", [4])),
+                "u2": _cell("BUF", A=("input", [4]), Y=("output", [5])),
+            }
+        )
+        sdf = parse_sdf(
+            "(DELAYFILE (DIVIDER /)"
+            ' (CELL (CELLTYPE "BUF") (INSTANCE u0) (DELAY (ABSOLUTE (IOPATH A Y (1)))))'
+            ' (CELL (CELLTYPE "BUF") (INSTANCE u2) (DELAY (ABSOLUTE (IOPATH A Y (3)))))'
+            ")"
+        )
+        graph = TimingGraph(
+            sdf,
+            nets=NetIndex.of(design, top="top"),
+            zero_delay_cells=zero_delay_cells,
+        )
+        path = critical_path(graph, "u0/A", "u2/Y")
+        assert (None if path is None else path.scalar) == delay
+
+    @pytest.mark.parametrize(
+        ("with_nets", "error"),
+        [
+            pytest.param(True, NetlistMismatchError, id="type-not-in-netlist"),
+            pytest.param(False, TimingGraphError, id="no-nets"),
+        ],
+    )
+    def test_zero_delay_cell_misuse_raises(
+        self, with_nets: bool, error: type[Exception]
+    ) -> None:
+        sdf = parse_sdf("(DELAYFILE (DIVIDER /))")
+        nets = NetIndex.of(_chain("u1", "BUF", "A"), top="top") if with_nets else None
+        with pytest.raises(error, match="INV_BA"):
+            TimingGraph(sdf, nets=nets, zero_delay_cells=frozenset({"INV_BA"}))
+
+    def test_sdf_instance_outside_the_netlist_raises(self) -> None:
+        sdf = parse_sdf('(DELAYFILE (DIVIDER /) (CELL (CELLTYPE "BUF") (INSTANCE v9)))')
+        nets = NetIndex.of(_chain("u1", "BUF", "A"), top="top")
+        with pytest.raises(NetlistMismatchError, match="v9"):
+            TimingGraph(sdf, nets=nets)
+
+    @pytest.mark.parametrize(
+        ("cells", "match"),
+        [
+            pytest.param(
+                {
+                    "u0": _cell("BUF", Y=("output", [3])),
+                    "u1": _cell("BUF", Y=("output", [3])),
+                },
+                "driven by both",
+                id="two-drivers",
+            ),
+            pytest.param(
+                {
+                    "u0": {
+                        **cast("dict[str, object]", _cell("BUF")),
+                        "connections": {"A": [2]},
+                    }
+                },
+                "no direction for port A",
+                id="no-direction",
+            ),
+            pytest.param(
+                {"u0": _cell("BUF", A=("inout", [2]))}, "is inout", id="inout"
+            ),
+            pytest.param(
+                {"u0": _cell("MYSTERY", A=("input", [2]))},
+                "Cell type MYSTERY has no module",
+                id="unknown-cell-type",
+            ),
+        ],
+    )
+    def test_malformed_netlist_raises(
+        self, cells: dict[str, object], match: str
+    ) -> None:
+        with pytest.raises(NetlistError, match=match):
+            NetIndex.of(_design(cells), top="top")
