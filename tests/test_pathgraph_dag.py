@@ -8,16 +8,19 @@ from decimal import Decimal
 import pytest
 
 from sdf_toolkit.analysis.paths import (
+    PinArrivals,
     batch_endpoint_analysis,
     compute_slack,
     critical_path,
+    earliest_arrivals,
+    latest_arrivals,
     rank_paths,
     verify_path,
 )
 from sdf_toolkit.core.builder import SDFBuilder
 from sdf_toolkit.core.delays import PortSpec, TimingPortSpec
 from sdf_toolkit.core.enums import Divider, EdgeSelect
-from sdf_toolkit.core.pathgraph import TimingGraph, TimingLoopError
+from sdf_toolkit.core.pathgraph import TimingGraph, TimingGraphError, TimingLoopError
 from sdf_toolkit.core.sdffile import SDFFile
 from sdf_toolkit.core.values import DelayValues, Values
 
@@ -362,6 +365,101 @@ class TestTimingLoop:
                 batch_endpoint_analysis(graph)
         else:
             assert batch_endpoint_analysis(graph)
+
+
+class TestDisabledArcs:
+    """Disabling a loop arc lets the longest-path searches through the loop."""
+
+    @pytest.mark.parametrize(
+        ("disabled", "loops", "delay"),
+        [
+            pytest.param(set(), [_LOOP_PINS], None, id="none"),
+            pytest.param({("b/Y", "a/A")}, [], Decimal("2.3"), id="feedback-net"),
+            pytest.param({("a/A", "a/Y")}, [], None, id="cell-arc"),
+        ],
+    )
+    def test_disabling_cuts_the_loop(
+        self,
+        disabled: set[tuple[str, str]],
+        loops: list[set[str]],
+        delay: Decimal | None,
+    ) -> None:
+        graph = TimingGraph(_loop(ends=True)).disabled(disabled)
+        assert [set(loop) for loop in graph.loops()] == loops
+        if loops:
+            with pytest.raises(TimingLoopError):
+                _critical_delay(graph)
+        else:
+            assert _critical_delay(graph) == delay
+
+    def test_register_feedback_is_a_loop(self) -> None:
+        (loop,) = TimingGraph(_register_feedback()).loops()
+        assert loop == {"ff/D", "ff/CLK", "ff/Q", "inc/A", "inc/Y"}
+
+    def test_pair_without_an_arc_raises(self) -> None:
+        with pytest.raises(TimingGraphError, match="b/Y"):
+            TimingGraph(_loop(ends=True)).disabled({("b/Y", "b/A")})
+
+
+def _join() -> SDFFile:
+    """``x`` through ``a`` (1) and ``y`` through ``b`` (2), both wired to ``m``."""
+    builder = _builder()
+    _buf(builder, "a", 1.0)
+    _buf(builder, "b", 2.0)
+    for source, load in [("x", "a/A"), ("y", "b/A"), ("a/Y", "m"), ("b/Y", "m")]:
+        _wire(builder, source, load, 0.5)
+    return builder.build()
+
+
+class TestSeededArrivals:
+    """Each seed starts at its own time and the extreme arrival wins at a join."""
+
+    @pytest.mark.parametrize(
+        ("arrivals", "seeds", "time", "start"),
+        [
+            pytest.param(latest_arrivals, {"x": 0, "y": 0}, "3", "y", id="latest"),
+            pytest.param(latest_arrivals, {"x": 2, "y": 0}, "4", "x", id="late-seed"),
+            pytest.param(earliest_arrivals, {"x": 0, "y": 0}, "2", "x", id="earliest"),
+            pytest.param(
+                earliest_arrivals, {"x": 2, "y": 0}, "3", "y", id="early-seed"
+            ),
+        ],
+    )
+    def test_join_takes_the_extreme_seed(
+        self,
+        arrivals: Callable[..., PinArrivals],
+        seeds: dict[str, int],
+        time: str,
+        start: str,
+    ) -> None:
+        result = arrivals(
+            TimingGraph(_join()), {pin: Decimal(t) for pin, t in seeds.items()}
+        )
+        assert result.times["m"] == Decimal(time)
+        assert result.path("m")[0].source == start
+        assert result.path(start) == []
+
+    def test_matches_critical_path_from_one_seed(self) -> None:
+        graph = TimingGraph(_ladder(6))
+        result = latest_arrivals(graph, {"in": Decimal(0)})
+        assert result.times["out"] == _ladder_critical(6)
+
+    @pytest.mark.parametrize(
+        ("seeds", "error"),
+        [
+            pytest.param({}, TimingGraphError, id="no-seeds"),
+            pytest.param({"in": Decimal(0)}, TimingLoopError, id="loop"),
+        ],
+    )
+    def test_pass_raises(
+        self, seeds: dict[str, Decimal], error: type[Exception]
+    ) -> None:
+        with pytest.raises(error):
+            latest_arrivals(TimingGraph(_loop(ends=True)), seeds)
+
+    def test_disabled_loop_arc_lets_the_pass_through(self) -> None:
+        graph = TimingGraph(_loop(ends=True)).disabled({("b/Y", "a/A")})
+        assert latest_arrivals(graph, {"in": Decimal(0)}).times["out"] == Decimal("2.3")
 
 
 @pytest.mark.parametrize(

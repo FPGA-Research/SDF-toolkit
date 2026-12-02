@@ -16,12 +16,17 @@ do not approximate it.  With the default ``traverse_registers``, a register
 whose output feeds back to its own data input closes such a loop.  A search
 through a loop needs a source and sink whose cone avoids it.
 
+{func}`latest_arrivals` and {func}`earliest_arrivals` run the same passes from
+many seed pins at once, each starting at its own time, and keep every pin
+they reach.
+
 {func}`rank_paths` and {func}`verify_path` enumerate every simple path, loops
 included, as {meth}`~sdf_toolkit.core.pathgraph.TimingGraph.find_paths` does.
 {func}`critical_path` and {func}`fastest_path` take a pin to pass through,
 which gives clock-to-output delays through a register's clock pin.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -32,12 +37,15 @@ from sdf_toolkit.core.pathgraph import (
     TimingEdge,
     TimingGraph,
     TimingLoopError,
+    _Arrivals,
     _arrivals,
+    _backtrack,
     _cycle,
     _extreme_path,
     _path_counts,
     _require_node,
     _require_path_ends,
+    _seeded_extremes,
     _transitions,
 )
 from sdf_toolkit.core.values import (
@@ -482,7 +490,13 @@ def _batch_longest(
         downstream = order[position[src] :]
         counts = _path_counts(graph, source=src, order=downstream)
         arrivals = [
-            _arrivals(graph, source=src, order=downstream, transition=t, corner=corner)
+            _arrivals(
+                graph,
+                seeds={src: Decimal(0)},
+                order=downstream,
+                transition=t,
+                corner=corner,
+            )
             for t in transitions
         ]
         for snk in sinks:
@@ -526,7 +540,13 @@ def _batch_by_cone(
                 raise TimingLoopError(cycle=_cycle(cone), source=src, sink=snk)
             order = list(nx.topological_sort(cone))
             arrivals = [
-                _arrivals(graph, source=src, order=order, transition=t, corner=corner)
+                _arrivals(
+                    graph,
+                    seeds={src: Decimal(0)},
+                    order=order,
+                    transition=t,
+                    corner=corner,
+                )
                 for t in transitions
             ]
             times = [a[snk][0] for a in arrivals if snk in a]
@@ -650,3 +670,68 @@ def batch_endpoint_analysis(
 def decompose_delay(total: DelayValues, known: DelayValues) -> DelayValues:
     """Return the unknown delay segment, ``total - known``."""
     return total - known
+
+
+@dataclass(frozen=True, slots=True)
+class PinArrivals:
+    """The latest or earliest arrival at each pin the seeds reach.
+
+    *times* is in the SDF's time unit, and *transitions* names the transition
+    that gives each one; {meth}`path` returns the arcs behind it.
+    """
+
+    times: dict[str, Decimal]
+    transitions: dict[str, Transition]
+    _passes: dict[Transition, _Arrivals]
+
+    def path(self, pin: str) -> list[TimingEdge]:
+        """Return the arcs from a seed to *pin* that give its arrival."""
+        return _backtrack(self._passes[self.transitions[pin]], pin)
+
+
+def _pin_arrivals(
+    graph: TimingGraph,
+    seeds: Mapping[str, Decimal],
+    *,
+    corner: Corner,
+    edge: EdgeSelect,
+    slowest: bool,
+) -> PinArrivals:
+    extremes, passes = _seeded_extremes(
+        graph.graph, seeds, corner=corner, edge=edge, slowest=slowest
+    )
+    return PinArrivals(
+        times={pin: time for pin, (time, _) in extremes.items()},
+        transitions={pin: transition for pin, (_, transition) in extremes.items()},
+        _passes=passes,
+    )
+
+
+def latest_arrivals(
+    graph: TimingGraph,
+    seeds: Mapping[str, Decimal],
+    *,
+    corner: Corner = Corner.MAX,
+    edge: EdgeSelect = EdgeSelect.WORST,
+) -> PinArrivals:
+    """Return the latest arrival at every pin downstream of the *seeds* pins.
+
+    Each seed starts at its own time.  Raises TimingLoopError if a path from a
+    seed passes through a loop, and TimingGraphError for BEST or no seeds.
+    """
+    return _pin_arrivals(graph, seeds, corner=corner, edge=edge, slowest=True)
+
+
+def earliest_arrivals(
+    graph: TimingGraph,
+    seeds: Mapping[str, Decimal],
+    *,
+    corner: Corner = Corner.MIN,
+    edge: EdgeSelect = EdgeSelect.BEST,
+) -> PinArrivals:
+    """Return the earliest arrival at every pin downstream of the *seeds* pins.
+
+    Each seed starts at its own time.  Raises TimingLoopError if a path from a
+    seed passes through a loop, and TimingGraphError for WORST or no seeds.
+    """
+    return _pin_arrivals(graph, seeds, corner=corner, edge=edge, slowest=False)

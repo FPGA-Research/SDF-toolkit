@@ -29,6 +29,11 @@ that starts at that pin, so it changes no path.  A DEVICE with no IOPATH arc
 raises, since SDF does not name the cell inputs it times, and a PORT or DEVICE
 under COND raises, since IEEE 1497 conditions only IOPATH delays.
 
+Given the {class}`~sdf_toolkit.io.yosys.NetIndex` of the netlist the SDF times,
+each net adds a zero-delay INTERCONNECT arc from its driver to each sink before
+any entry applies.  An SDF that writes its routing as PORT delays alone, such
+as a Libero one, then joins its cells into paths.
+
 The path analysis over this graph, such as
 {func}`~sdf_toolkit.analysis.paths.critical_path`, lives in
 {mod}`sdf_toolkit.analysis.paths` and runs on the searches this module keeps
@@ -63,7 +68,7 @@ import functools
 import operator
 import weakref
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from itertools import pairwise
@@ -93,9 +98,10 @@ from sdf_toolkit.core.delays import (
     PathPulse,
     PathPulsePercent,
     Port,
+    PortSpec,
 )
 from sdf_toolkit.core.enums import Corner, DelayMode, EdgeSelect, EntryType, Transition
-from sdf_toolkit.core.identifiers import sdf_unescape, split_path
+from sdf_toolkit.core.identifiers import sdf_escape, sdf_unescape, split_path
 from sdf_toolkit.core.sdffile import Label, SDFFile
 from sdf_toolkit.core.timingenv import (
     Arrival,
@@ -113,6 +119,7 @@ from sdf_toolkit.core.values import (
     Values,
 )
 from sdf_toolkit.errors import SDFToolkitError
+from sdf_toolkit.io.yosys import CellPin, ModulePin, NetIndex, NetPin
 
 ARC_ATTR = "arc"
 """Edge attribute of the backing graph that holds each arc's {class}`TimingEdge`."""
@@ -145,6 +152,10 @@ class NetDelayError(TimingGraphError):
     """A NETDELAY names a net, and the graph has no net to find its loads by."""
 
 
+class NetlistMismatchError(TimingGraphError):
+    """An SDF instance names no cell of the netlist that supplies the nets."""
+
+
 class TimingLoopError(TimingGraphError):
     """A longest-path search met a loop, which it does not support.
 
@@ -165,22 +176,26 @@ class TimingLoopError(TimingGraphError):
         *,
         source: str | None = None,
         sink: str | None = None,
+        seeds: int | None = None,
     ) -> None:
         self.cycle = cycle
         self.source = source
         self.sink = sink
         loop = " -> ".join((*cycle, cycle[0]))
-        where = (
-            "every pin of the timing graph lies on or after it, so the graph has "
-            "no startpoint or no endpoint"
-            if source is None
-            else f"the paths from {source} to {sink} pass through it"
-        )
+        if seeds is not None:
+            where = f"the paths from the {seeds} seed pins pass through it"
+        elif source is None:
+            where = (
+                "every pin of the timing graph lies on or after it, so the graph "
+                "has no startpoint or no endpoint"
+            )
+        else:
+            where = f"the paths from {source} to {sink} pass through it"
         super().__init__(
             f"Longest-path search does not support loops, and {where}: {loop}. "
-            "Choose a source and sink whose paths avoid the loop, break the loop "
-            "in the SDF, or build the graph with traverse_registers=False if the "
-            "loop closes through a register's setup arc."
+            "Choose ends whose paths avoid the loop, disable an arc of it with "
+            "TimingGraph.disabled, or build the graph with traverse_registers="
+            "False if the loop closes through a register's setup arc."
         )
 
 
@@ -354,6 +369,123 @@ def _largest(limits: tuple[Values, ...], corner: Corner) -> Decimal | None:
     )
 
 
+def _bit_select(port: str, bit: int | None) -> str:
+    """Write *port*, or its bit *bit*, as an SDF port_spec."""
+    name = sdf_escape(port)
+    return name if bit is None else f"{name}[{bit}]"
+
+
+@dataclass(frozen=True, slots=True)
+class _NetlistNames:
+    """Graph pin names of netlist pins, spelled as the SDF spells each instance."""
+
+    spelled: dict[str, str]
+    divider: str
+
+    @classmethod
+    def of(cls, sdf: SDFFile, *, nets: NetIndex, divider: str) -> "_NetlistNames":
+        """Match each SDF instance to the netlist cell with its bare name."""
+        spelled = {
+            sdf_unescape(instance): instance
+            for instances in sdf.cells.values()
+            for instance in instances
+            if instance not in ("", "*")
+        }
+        unknown = sorted(set(spelled) - set(nets.cells))
+        if unknown:
+            msg = (
+                f"SDF instances {unknown[:5]} ({len(unknown)} in all) name no cell "
+                f"of module {nets.module}. Index the netlist the SDF was written for."
+            )
+            raise NetlistMismatchError(msg)
+        return cls(spelled=spelled, divider=divider)
+
+    def instance(self, cell: str) -> str:
+        return self.spelled[cell] if cell in self.spelled else sdf_escape(cell)
+
+    def pin(self, pin: NetPin) -> str:
+        match pin:
+            case CellPin(cell=cell, port=port, bit=bit):
+                return _qualify_pin(
+                    self.instance(cell), _bit_select(port, bit), self.divider
+                )
+            case ModulePin(port=port, bit=bit):
+                return _bit_select(port, bit)
+
+
+_ZERO_DELAY = DelayValues.of(Values.uniform(Decimal(0)))
+
+
+def _zero_arc(
+    *, entry_type: EntryType, source: str, sink: str, cell_type: str, instance: str
+) -> tuple[ArcKey, TimingEdge]:
+    key = ArcKey(
+        type=entry_type,
+        pins=(PortSpec(source), PortSpec(sink)),
+        cond=None,
+        mode=None,
+    )
+    arc = TimingEdge(
+        source=source,
+        sink=sink,
+        delay=_ZERO_DELAY,
+        entry_type=entry_type,
+        cell_type=cell_type,
+        instance=instance,
+    )
+    return key, arc
+
+
+def _net_arcs(
+    nets: NetIndex, *, names: _NetlistNames
+) -> Iterator[tuple[ArcKey, TimingEdge]]:
+    """Yield a zero-delay INTERCONNECT arc from each net driver to each sink."""
+    for bit, loads in nets.sinks.items():
+        if bit not in nets.drivers:
+            continue
+        source = names.pin(nets.drivers[bit])
+        for load in loads:
+            yield _zero_arc(
+                entry_type=EntryType.INTERCONNECT,
+                source=source,
+                sink=names.pin(load),
+                cell_type=nets.module,
+                instance="",
+            )
+
+
+def _zero_delay_arcs(
+    nets: NetIndex, *, names: _NetlistNames, cell_types: frozenset[str]
+) -> Iterator[tuple[ArcKey, TimingEdge]]:
+    """Yield a zero-delay IOPATH from each input to each output of *cell_types*."""
+    missing = sorted(cell_types - set(nets.cells.values()))
+    if missing:
+        msg = (
+            f"Zero-delay cell types {missing} have no cell in module "
+            f"{nets.module}. Name cell types as the netlist spells them."
+        )
+        raise NetlistMismatchError(msg)
+    inputs: dict[str, list[CellPin]] = {}
+    outputs: dict[str, list[CellPin]] = {}
+    for pins, by_cell in (
+        ((p for loads in nets.sinks.values() for p in loads), inputs),
+        (nets.drivers.values(), outputs),
+    ):
+        for pin in pins:
+            if isinstance(pin, CellPin) and nets.cells[pin.cell] in cell_types:
+                by_cell.setdefault(pin.cell, []).append(pin)
+    for cell, cell_outputs in outputs.items():
+        for source in inputs.get(cell, []):
+            for sink in cell_outputs:
+                yield _zero_arc(
+                    entry_type=EntryType.IOPATH,
+                    source=names.pin(source),
+                    sink=names.pin(sink),
+                    cell_type=nets.cells[cell],
+                    instance=names.instance(cell),
+                )
+
+
 def _device_arcs(
     table: _ArcTable, *, instance: str, output: str | None
 ) -> list[ArcKey]:
@@ -394,6 +526,15 @@ class TimingGraph:
         registers traversable so timing paths may cross sequential cells.
         A register whose output feeds back to its data input then closes a
         loop, which the longest-path functions reject.
+    nets : NetIndex, optional
+        The nets of the netlist the SDF times.  Each net adds a zero-delay
+        INTERCONNECT arc from its driver to each sink, which an INTERCONNECT
+        entry replaces and a PORT entry acts on, so an SDF that writes its
+        routing as PORT delays alone gets connected paths.
+    zero_delay_cells : frozenset[str], optional
+        Cell types that pass every input to every output in zero time, such
+        as a Libero ``INV_BA`` the SDF gives no IOPATH.  An ABSOLUTE IOPATH
+        replaces the zero arc it names.  Needs *nets*.
 
     Raises
     ------
@@ -407,9 +548,21 @@ class TimingGraph:
         If a PORT or DEVICE delay carries a COND.
     NetDelayError
         If the file has a NETDELAY entry.
+    NetlistMismatchError
+        If *nets* is given and an SDF instance names no cell of it, or a
+        *zero_delay_cells* type has no cell in it.
+    TimingGraphError
+        If *zero_delay_cells* is given without *nets*.
     """
 
-    def __init__(self, sdf: SDFFile, traverse_registers: bool = True) -> None:
+    def __init__(
+        self,
+        sdf: SDFFile,
+        traverse_registers: bool = True,
+        *,
+        nets: NetIndex | None = None,
+        zero_delay_cells: frozenset[str] = frozenset(),
+    ) -> None:
         self.divider = sdf.header.effective_divider
         self._graph: nx.MultiDiGraph = nx.MultiDiGraph()
         # Shared with the graphs within() derives, so never changed after _build.
@@ -423,12 +576,37 @@ class TimingGraph:
         # The graphs register_input_timing searches, built on first use.
         self._data_graph: nx.MultiDiGraph | None = None
         self._clock_graph: nx.MultiDiGraph | None = None
-        self._build(sdf, traverse_registers)
+        self._build(
+            sdf,
+            traverse_registers=traverse_registers,
+            nets=nets,
+            zero_delay_cells=zero_delay_cells,
+        )
 
-    def _build(self, sdf: SDFFile, traverse_registers: bool) -> None:
-        """Apply every delay entry in order, then add one edge per arc."""
+    def _build(
+        self,
+        sdf: SDFFile,
+        *,
+        traverse_registers: bool,
+        nets: NetIndex | None,
+        zero_delay_cells: frozenset[str],
+    ) -> None:
+        """Add the net arcs, apply each delay entry in order, then add the edges."""
         divider = sdf.header.effective_divider
         table = _ArcTable()
+        if nets is None and zero_delay_cells:
+            msg = (
+                f"Zero-delay cell types {sorted(zero_delay_cells)} need the "
+                "netlist to find their pins. Pass nets=NetIndex.of(...) as well."
+            )
+            raise TimingGraphError(msg)
+        if nets is not None:
+            names = _NetlistNames.of(sdf, nets=nets, divider=divider)
+            for key, arc in (
+                *_net_arcs(nets, names=names),
+                *_zero_delay_arcs(nets, names=names, cell_types=zero_delay_cells),
+            ):
+                table.put(key, arc, DelayMode.ABSOLUTE)
         register_arcs: dict[ArcKey, TimingEdge] = {}
         # (data, clock) -> check key -> (setup, hold) limits; a later check
         # with the same key replaces the earlier one in place.
@@ -988,6 +1166,34 @@ class TimingGraph:
         """
         return self._derived(arcs=lambda arc: not self._crosses_register(arc))
 
+    def disabled(self, arcs: Iterable[tuple[str, str]]) -> "TimingGraph":
+        """Return a copy without the arcs between each (source, sink) pin pair.
+
+        This is SDC ``set_disable_timing -from -to`` on graph pins; every pin
+        stays.  Raises TimingGraphError if a pair has no arc.
+        """
+        pairs = frozenset(arcs)
+        missing = sorted(pair for pair in pairs if not self._graph.has_edge(*pair))
+        if missing:
+            msg = (
+                f"No arc joins the pin pairs {missing[:5]} ({len(missing)} in all), "
+                "so there is nothing to disable. Name pairs from edges()."
+            )
+            raise TimingGraphError(msg)
+        return self._derived(arcs=lambda arc: (arc.source, arc.sink) not in pairs)
+
+    def loops(self) -> tuple[frozenset[str], ...]:
+        """Return the pins of each strongly connected component with a cycle.
+
+        A longest-path search raises TimingLoopError while its cone meets one.
+        """
+        self_looped = {pin for pin, _ in nx.selfloop_edges(self._graph)}
+        return tuple(
+            frozenset(component)
+            for component in nx.strongly_connected_components(self._graph)
+            if len(component) > 1 or not component.isdisjoint(self_looped)
+        )
+
     def register_input_timing(
         self,
         source: str,
@@ -1221,13 +1427,13 @@ _Arrivals = dict[str, tuple[Decimal, TimingEdge | None]]
 def _arrivals(
     graph: nx.MultiDiGraph,
     *,
-    source: str,
+    seeds: Mapping[str, Decimal],
     order: list[str],
     transition: Transition,
     corner: Corner,
     slowest: bool = True,
 ) -> _Arrivals:
-    """Relax arcs in topological *order* from *source* to get extreme arrivals.
+    """Relax arcs in topological *order* from *seeds* to get extreme arrivals.
 
     *slowest* keeps the latest arrival at each pin, otherwise the earliest;
     of equal arrivals the first relaxed stays.  An arc without a value for
@@ -1235,7 +1441,7 @@ def _arrivals(
     that transition without a value.
     """
     better = operator.gt if slowest else operator.lt
-    best: _Arrivals = {source: (Decimal(0), None)}
+    best: _Arrivals = {pin: (time, None) for pin, time in seeds.items()}
     for node in order:
         if node not in best:
             continue
@@ -1270,6 +1476,34 @@ def _backtrack(arrivals: _Arrivals, sink: str) -> list[TimingEdge]:
         sink = arc.source
     edges.reverse()
     return edges
+
+
+def _generations(
+    g: nx.MultiDiGraph, *, cone: Collection[str], first: list[str]
+) -> list[str]:
+    """Order *cone* generation by generation from the pins of *first* no arc enters.
+
+    Each pin's successors follow in arc order.  A loop leaves its pins out.
+    """
+    pred, succ = g.pred, g.succ
+    waiting = {
+        pin: sum(len(keys) for u, keys in pred[pin].items() if u in cone)
+        for pin in cone
+    }
+    order: list[str] = []
+    generation = [pin for pin in first if waiting[pin] == 0]
+    while generation:
+        order.extend(generation)
+        following: list[str] = []
+        for pin in generation:
+            for child, keys in succ[pin].items():
+                if child not in cone:
+                    continue
+                waiting[child] -= len(keys)
+                if waiting[child] == 0:
+                    following.append(child)
+        generation = following
+    return order
 
 
 class _Searches:
@@ -1322,27 +1556,35 @@ class _Searches:
         if sink not in self.downstream(source):
             return None
         cone = (self.downstream(source) | {source}) & (self.upstream(sink) | {sink})
-        pred, succ = self.g.pred, self.g.succ
-        waiting = {
-            pin: sum(len(keys) for u, keys in pred[pin].items() if u in cone)
-            for pin in cone
-        }
-        order: list[str] = []
-        generation = [source] if waiting[source] == 0 else []
-        while generation:
-            order.extend(generation)
-            following: list[str] = []
-            for pin in generation:
-                for child, keys in succ[pin].items():
-                    if child not in cone:
-                        continue
-                    waiting[child] -= len(keys)
-                    if waiting[child] == 0:
-                        following.append(child)
-            generation = following
+        order = _generations(self.g, cone=cone, first=[source])
         if len(order) != len(cone):
             raise TimingLoopError(
                 cycle=_cycle(self.g.subgraph(cone)), source=source, sink=sink
+            )
+        return order
+
+    def seeded_order(self, seeds: Iterable[str]) -> list[str]:
+        """Topological order of *seeds* and every pin downstream of them.
+
+        Raises TimingLoopError if a path from a seed passes through a loop.
+        """
+        starts = list(dict.fromkeys(seeds))
+        cone = dict.fromkeys(starts)
+        frontier = starts
+        while frontier:
+            frontier = list(
+                dict.fromkeys(
+                    child
+                    for pin in frontier
+                    for child in self.g.succ[pin]
+                    if child not in cone
+                )
+            )
+            cone.update(dict.fromkeys(frontier))
+        order = _generations(self.g, cone=cone, first=starts)
+        if len(order) != len(cone):
+            raise TimingLoopError(
+                cycle=_cycle(self.g.subgraph(cone)), seeds=len(starts)
             )
         return order
 
@@ -1376,6 +1618,47 @@ def _searches(g: nx.MultiDiGraph) -> _Searches:
     if g not in _SEARCHES:
         _SEARCHES[g] = _Searches(g)
     return _SEARCHES[g]
+
+
+def _seeded_extremes(
+    g: nx.MultiDiGraph,
+    seeds: Mapping[str, Decimal],
+    *,
+    corner: Corner,
+    edge: EdgeSelect,
+    slowest: bool,
+) -> tuple[dict[str, tuple[Decimal, Transition]], dict[Transition, _Arrivals]]:
+    """Extreme arrival and its transition at each pin, with every transition's pass.
+
+    Raises TimingGraphError without seeds, and TimingLoopError on a loop.
+    """
+    if not seeds:
+        msg = "An arrival pass needs at least one seed pin with its start time."
+        raise TimingGraphError(msg)
+    for pin in seeds:
+        _require_node(g, pin)
+    transitions = _transitions(edge, slowest=slowest)
+    searches = _searches(g)
+    if not searches.timed_x:
+        transitions = tuple(t for t in transitions if t not in _X_TRANSITIONS)
+    order = searches.seeded_order(seeds)
+    better = operator.gt if slowest else operator.lt
+    extremes: dict[str, tuple[Decimal, Transition]] = {}
+    passes: dict[Transition, _Arrivals] = {}
+    for transition in transitions:
+        arrivals = _arrivals(
+            g,
+            seeds=seeds,
+            order=order,
+            transition=transition,
+            corner=corner,
+            slowest=slowest,
+        )
+        passes[transition] = arrivals
+        for pin, (time, _) in arrivals.items():
+            if pin not in extremes or better(time, extremes[pin][0]):
+                extremes[pin] = (time, transition)
+    return extremes, passes
 
 
 def _extreme_path(
@@ -1418,7 +1701,7 @@ def _extreme_path(
         for start, end, order in legs:
             arrivals = _arrivals(
                 g,
-                source=start,
+                seeds={start: Decimal(0)},
                 order=order,
                 transition=transition,
                 corner=corner,
