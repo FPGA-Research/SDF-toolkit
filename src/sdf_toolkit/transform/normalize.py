@@ -124,26 +124,20 @@ def _scaled(entry: Entry, rescale: Callable[[Decimal], Decimal]) -> Entry:
             # Percentages of the path delay carry no time unit.
             return entry
         case Setup() | Hold() | Recovery() | Removal() | Skew() | Width() | Period():
-            return replace(entry, limit=entry.limit.map(rescale))
-        case SetupHold():
-            return replace(
-                entry, setup=entry.setup.map(rescale), hold=entry.hold.map(rescale)
+            return entry.replace(limit=entry.limit.map(rescale))
+        case SetupHold() | NoChange():
+            return entry.replace(
+                setup=entry.setup.map(rescale), hold=entry.hold.map(rescale)
             )
         case Recrem():
-            return replace(
-                entry,
+            return entry.replace(
                 recovery=entry.recovery.map(rescale),
                 removal=entry.removal.map(rescale),
             )
         case BidirectSkew():
-            return replace(
-                entry,
+            return entry.replace(
                 first_limit=entry.first_limit.map(rescale),
                 second_limit=entry.second_limit.map(rescale),
-            )
-        case NoChange():
-            return replace(
-                entry, setup=entry.setup.map(rescale), hold=entry.hold.map(rescale)
             )
         case PathConstraint():
             return replace(

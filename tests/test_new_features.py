@@ -316,7 +316,7 @@ class TestValidate:
                 mode=DelayMode.ABSOLUTE,
                 delay=DelayValues.of(Values.uniform(1.0), Values()),
             ),
-            replace(_setup(data=TimingPortSpec("D"), limit=1.0), limit=Values()),
+            _setup(data=TimingPortSpec("D"), limit=1.0).replace(limit=Values()),
         ],
         ids=["delay-rvalue", "check-limit"],
     )
@@ -357,7 +357,7 @@ class TestValidate:
             lambda v: _iopath(edge=None, delay=1.0).replace(
                 delay=DelayValues.of(Values.uniform(0), v),
             ),
-            lambda v: replace(_setup(data=TimingPortSpec("D"), limit=1.0), limit=v),
+            lambda v: _setup(data=TimingPortSpec("D"), limit=1.0).replace(limit=v),
         ],
         ids=["delay", "limit"],
     )
@@ -375,8 +375,7 @@ class TestValidate:
         sdf = replace(
             _one_cell(
                 _setup(data=TimingPortSpec("D"), limit=1.0),
-                replace(
-                    _setup(data=TimingPortSpec("E"), limit=1.0),
+                _setup(data=TimingPortSpec("E"), limit=1.0).replace(
                     limit=Values(min=2.0, max=1.0),
                 ),
             ),

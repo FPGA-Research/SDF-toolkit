@@ -6,7 +6,17 @@ from decimal import Decimal
 
 import pytest
 
-from sdf_toolkit.core.checks import Period, Setup, SetupHold, Width
+from sdf_toolkit.core.checks import (
+    BidirectSkew,
+    Hold,
+    NoChange,
+    Period,
+    Recrem,
+    Setup,
+    SetupHold,
+    Skew,
+    Width,
+)
 from sdf_toolkit.core.delays import (
     ArcKey,
     Cond,
@@ -490,6 +500,19 @@ _ENTRIES: list[Entry] = [
     Setup(data=_DATA_EN, reference=_POS_CLK, limit=_v(1)),
     SetupHold(data=_DATA_EN, reference=_POS_CLK, setup=_v(1), hold=_v(2)),
     Width(port=_POS_CLK, limit=Values(min=1.0, max=2.0)),
+    Hold(data=_DATA_EN, reference=_POS_CLK, limit=_v(-1)),
+    Recrem(
+        data=TimingPortSpec("RST"),
+        reference=_POS_CLK,
+        recovery=_v(1),
+        removal=_v(2),
+        scond=Cond("EN"),
+    ),
+    Skew(stamp=_POS_CLK, check=_DATA_EN, limit=_v(1)),
+    BidirectSkew(
+        first=_POS_CLK, second=_DATA_EN, first_limit=_v(1), second_limit=_v(2)
+    ),
+    NoChange(control=_POS_CLK, data=_DATA_EN, setup=_v(1), hold=_v(2)),
     Period(port=_POS_CLK, limit=_v(4)),
     PathConstraint(ports=("a.Y", "b.A"), rise=_v(1), fall=_v(2)),
 ]
@@ -516,6 +539,24 @@ class TestEntries:
         ("entry", "changes"),
         [
             (PathPulse(path=None, reject=_v(1)), {"reject": _v(-1)}),
+            (
+                SetupHold(data=_DATA_EN, reference=_POS_CLK, setup=_v(1), hold=_v(1)),
+                {"scond": Cond("S")},
+            ),
+            (
+                NoChange(control=_POS_CLK, data=_DATA_EN, setup=_v(1), hold=_v(1)),
+                {"control": _DATA_EN},
+            ),
+            (Width(port=_POS_CLK, limit=_v(1)), {"limit": _v(-1)}),
+            (
+                BidirectSkew(
+                    first=_POS_CLK,
+                    second=_DATA_EN,
+                    first_limit=_v(1),
+                    second_limit=_v(1),
+                ),
+                {"second_limit": _v(-1)},
+            ),
         ],
         ids=lambda v: type(v).__name__,
     )

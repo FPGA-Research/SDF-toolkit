@@ -1,6 +1,7 @@
 #[macro_use]
 mod model;
 
+mod checks;
 mod classes;
 mod decimal;
 mod delays;
@@ -69,7 +70,18 @@ macro_rules! model_classes {
             delays::PyDevice,
             delays::PyNetDelay,
             delays::PyPathPulse,
-            delays::PyPathPulsePercent
+            delays::PyPathPulsePercent,
+            checks::PySetup,
+            checks::PyHold,
+            checks::PyRecovery,
+            checks::PyRemoval,
+            checks::PySetupHold,
+            checks::PyRecrem,
+            checks::PySkew,
+            checks::PyBidirectSkew,
+            checks::PyNoChange,
+            checks::PyWidth,
+            checks::PyPeriod
         )
     };
 }

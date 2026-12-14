@@ -16,22 +16,33 @@ from sdf_toolkit.core.values import Number
 
 __all__ = [
     "ArcKey",
+    "BidirectSkew",
     "Cond",
     "CondElse",
     "DelayValues",
     "Device",
+    "Hold",
     "Interconnect",
     "Iopath",
     "NetDelay",
+    "NoChange",
     "PathPulse",
     "PathPulsePercent",
+    "Period",
     "Port",
     "PortSpec",
     "PulseLimits",
+    "Recovery",
+    "Recrem",
+    "Removal",
     "Retain",
+    "Setup",
+    "SetupHold",
+    "Skew",
     "Timescale",
     "TimingPortSpec",
     "Values",
+    "Width",
     "emit_sdf",
     "field_values",
     "parse_sdf",
@@ -51,6 +62,17 @@ type _Model = (
     | NetDelay
     | PathPulse
     | PathPulsePercent
+    | Setup
+    | Hold
+    | Recovery
+    | Removal
+    | SetupHold
+    | Recrem
+    | Skew
+    | BidirectSkew
+    | NoChange
+    | Width
+    | Period
 )
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
@@ -560,6 +582,382 @@ class PathPulsePercent:
         reject: Values = ...,
         error: Values | None = ...,
     ) -> PathPulsePercent: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Setup:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        limit: Values,
+    ) -> Setup: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def reference(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Setup: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Hold:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        limit: Values,
+    ) -> Hold: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def reference(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Hold: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Recovery:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        limit: Values,
+    ) -> Recovery: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def reference(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Recovery: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Removal:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        limit: Values,
+    ) -> Removal: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def reference(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Removal: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class SetupHold:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        scond: Cond | None = None,
+        ccond: Cond | None = None,
+        setup: Values,
+        hold: Values,
+    ) -> SetupHold: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def reference(self) -> TimingPortSpec: ...
+    @property
+    def scond(self) -> Cond | None: ...
+    @property
+    def ccond(self) -> Cond | None: ...
+    @property
+    def setup(self) -> Values: ...
+    @property
+    def hold(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        scond: Cond | None = ...,
+        ccond: Cond | None = ...,
+        setup: Values = ...,
+        hold: Values = ...,
+    ) -> SetupHold: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Recrem:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        scond: Cond | None = None,
+        ccond: Cond | None = None,
+        recovery: Values,
+        removal: Values,
+    ) -> Recrem: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def reference(self) -> TimingPortSpec: ...
+    @property
+    def scond(self) -> Cond | None: ...
+    @property
+    def ccond(self) -> Cond | None: ...
+    @property
+    def recovery(self) -> Values: ...
+    @property
+    def removal(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        scond: Cond | None = ...,
+        ccond: Cond | None = ...,
+        recovery: Values = ...,
+        removal: Values = ...,
+    ) -> Recrem: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Skew:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        stamp: TimingPortSpec,
+        check: TimingPortSpec,
+        limit: Values,
+    ) -> Skew: ...
+    @property
+    def stamp(self) -> TimingPortSpec: ...
+    @property
+    def check(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        stamp: TimingPortSpec = ...,
+        check: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Skew: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class BidirectSkew:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        first: TimingPortSpec,
+        second: TimingPortSpec,
+        first_limit: Values,
+        second_limit: Values,
+    ) -> BidirectSkew: ...
+    @property
+    def first(self) -> TimingPortSpec: ...
+    @property
+    def second(self) -> TimingPortSpec: ...
+    @property
+    def first_limit(self) -> Values: ...
+    @property
+    def second_limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        first: TimingPortSpec = ...,
+        second: TimingPortSpec = ...,
+        first_limit: Values = ...,
+        second_limit: Values = ...,
+    ) -> BidirectSkew: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class NoChange:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        control: TimingPortSpec,
+        data: TimingPortSpec,
+        setup: Values,
+        hold: Values,
+    ) -> NoChange: ...
+    @property
+    def control(self) -> TimingPortSpec: ...
+    @property
+    def data(self) -> TimingPortSpec: ...
+    @property
+    def setup(self) -> Values: ...
+    @property
+    def hold(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        control: TimingPortSpec = ...,
+        data: TimingPortSpec = ...,
+        setup: Values = ...,
+        hold: Values = ...,
+    ) -> NoChange: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Width:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: TimingPortSpec,
+        limit: Values,
+    ) -> Width: ...
+    @property
+    def port(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Width: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Period:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: TimingPortSpec,
+        limit: Values,
+    ) -> Period: ...
+    @property
+    def port(self) -> TimingPortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[TimingPortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Period: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
