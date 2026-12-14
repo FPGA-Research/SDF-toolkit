@@ -11,10 +11,12 @@ The SDF object model, the parser and the writer live in `sdf`, a Rust crate
 with no Python dependency, so a Rust project links it directly.
 [LALRPOP](https://github.com/lalrpop/lalrpop)
 generates its LALR(1) parser. The Python package `sdf_toolkit` is the front
-end. A PyO3 extension module, `sdf_toolkit._native`,
-moves files between the Rust model and the Python model. The timescale and the
-delay values (`Values`, `PulseLimits`, `DelayValues`) are Rust classes that give
-exact `Decimal` values; the entries, header and file are frozen dataclasses.
+end. A PyO3 extension module, `sdf_toolkit._native`, exposes the Rust model as
+Python classes: every entry, the header and the file are Rust classes, and the
+numbers come back as exact `Decimal` values. The entries and the header are
+frozen, so `entry.replace(field=value)` gives a changed copy and runs the
+constructor checks again. A non-finite number (`NaN`, `Infinity`) raises
+`SDFModelError`. The package ships its type stub and `py.typed`.
 Analysis, transformation, Verilog annotation and the
 [NetworkX](https://networkx.org/) timing graphs are Python, and the CLI is
 [Typer](https://typer.tiangolo.com/).
