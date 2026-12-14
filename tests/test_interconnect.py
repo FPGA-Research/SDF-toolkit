@@ -246,7 +246,7 @@ class TestDelayModes:
     ) -> None:
         sdf = _sample_sdf()
         sdf.cells["INV"]["u_inv"] = [
-            replace(_port("i", value), mode=mode)
+            _port("i", value).replace(mode=mode)
             for value, mode in zip((0.4, 0.05), modes, strict=True)
         ]
         top = port_to_interconnect(sdf, _sample_design()).cells["port_top"][""]

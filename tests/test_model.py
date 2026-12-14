@@ -14,6 +14,9 @@ from sdf_toolkit.core.delays import (
     Device,
     Interconnect,
     Iopath,
+    NetDelay,
+    PathPulse,
+    PathPulsePercent,
     Port,
     PortSpec,
     Retain,
@@ -474,6 +477,16 @@ _ENTRIES: list[Entry] = [
         delay=_delay(3),
     ),
     Device(output=None, mode=DelayMode.ABSOLUTE, delay=_delay(12)),
+    Iopath(
+        input=_PIN_A,
+        output=_PIN_Y,
+        mode=DelayMode.ABSOLUTE,
+        delay=_delay(1),
+        retain=(Retain(_delay(2)),),
+    ),
+    NetDelay(net="n1", mode=DelayMode.INCREMENT, delay=_delay(1)),
+    PathPulse(path=("A", "Y"), reject=_v(1), error=_v(2)),
+    PathPulsePercent(path=None, reject=_v(10)),
     Setup(data=_DATA_EN, reference=_POS_CLK, limit=_v(1)),
     SetupHold(data=_DATA_EN, reference=_POS_CLK, setup=_v(1), hold=_v(2)),
     Width(port=_POS_CLK, limit=Values(min=1.0, max=2.0)),
@@ -486,6 +499,29 @@ class TestEntries:
     @pytest.mark.parametrize("entry", _ENTRIES, ids=lambda e: str(e.type))
     def test_dict_round_trip(self, entry):
         assert entry_from_dict(entry_to_dict(entry)) == entry
+
+    @pytest.mark.parametrize("entry", _ENTRIES, ids=lambda e: str(e.type))
+    @pytest.mark.parametrize(
+        "clone",
+        [pickle.dumps, copy.copy, copy.deepcopy],
+        ids=["pickle", "copy", "deepcopy"],
+    )
+    def test_copies_equal_the_original(self, entry, clone):
+        copied = clone(entry)
+        restored = pickle.loads(copied) if isinstance(copied, bytes) else copied
+        assert restored == entry
+        assert hash(restored) == hash(entry)
+
+    @pytest.mark.parametrize(
+        ("entry", "changes"),
+        [
+            (PathPulse(path=None, reject=_v(1)), {"reject": _v(-1)}),
+        ],
+        ids=lambda v: type(v).__name__,
+    )
+    def test_replace_runs_the_constructor_checks(self, entry, changes):
+        with pytest.raises(SDFModelError, match="negative|needs|takes|must"):
+            entry.replace(**changes)
 
     def test_key_separates_edges(self):
         rise = Iopath(

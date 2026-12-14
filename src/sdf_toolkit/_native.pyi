@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from decimal import Decimal
-from typing import Final, final
+from typing import ClassVar, Final, final
 
 from sdf_toolkit.core.enums import (
     Corner,
@@ -19,6 +19,13 @@ __all__ = [
     "Cond",
     "CondElse",
     "DelayValues",
+    "Device",
+    "Interconnect",
+    "Iopath",
+    "NetDelay",
+    "PathPulse",
+    "PathPulsePercent",
+    "Port",
     "PortSpec",
     "PulseLimits",
     "Retain",
@@ -30,7 +37,21 @@ __all__ = [
     "parse_sdf",
 ]
 
-type _Model = Cond | CondElse | PortSpec | TimingPortSpec | Retain | ArcKey
+type _Model = (
+    Cond
+    | CondElse
+    | PortSpec
+    | TimingPortSpec
+    | Retain
+    | ArcKey
+    | Iopath
+    | Port
+    | Interconnect
+    | Device
+    | NetDelay
+    | PathPulse
+    | PathPulsePercent
+)
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
 def parse_sdf(text: str, *, standard: str | None, loose_cond: bool) -> SDFFile: ...
@@ -148,12 +169,21 @@ class DelayValues:
 @final
 class Cond:
     __match_args__: Final = ("equation", "name")
-    def __new__(cls, equation: str, name: str | None = None) -> Cond: ...
+    def __new__(
+        cls,
+        equation: str,
+        name: str | None = None,
+    ) -> Cond: ...
     @property
     def equation(self) -> str: ...
     @property
     def name(self) -> str | None: ...
-    def replace(self, *, equation: str = ..., name: str | None = ...) -> Cond: ...
+    def replace(
+        self,
+        *,
+        equation: str = ...,
+        name: str | None = ...,
+    ) -> Cond: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
@@ -161,7 +191,9 @@ class Cond:
 @final
 class CondElse:
     __match_args__: Final = ()
-    def __new__(cls) -> CondElse: ...
+    def __new__(
+        cls,
+    ) -> CondElse: ...
     def replace(self) -> CondElse: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
@@ -170,12 +202,21 @@ class CondElse:
 @final
 class PortSpec:
     __match_args__: Final = ("port", "edge")
-    def __new__(cls, port: str, edge: EdgeType | None = None) -> PortSpec: ...
+    def __new__(
+        cls,
+        port: str,
+        edge: EdgeType | None = None,
+    ) -> PortSpec: ...
     @property
     def port(self) -> str: ...
     @property
     def edge(self) -> EdgeType | None: ...
-    def replace(self, *, port: str = ..., edge: EdgeType | None = ...) -> PortSpec: ...
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        edge: EdgeType | None = ...,
+    ) -> PortSpec: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
@@ -184,7 +225,10 @@ class PortSpec:
 class TimingPortSpec:
     __match_args__: Final = ("port", "edge", "cond")
     def __new__(
-        cls, port: str, edge: EdgeType | None = None, cond: Cond | None = None
+        cls,
+        port: str,
+        edge: EdgeType | None = None,
+        cond: Cond | None = None,
     ) -> TimingPortSpec: ...
     @property
     def port(self) -> str: ...
@@ -193,7 +237,11 @@ class TimingPortSpec:
     @property
     def cond(self) -> Cond | None: ...
     def replace(
-        self, *, port: str = ..., edge: EdgeType | None = ..., cond: Cond | None = ...
+        self,
+        *,
+        port: str = ...,
+        edge: EdgeType | None = ...,
+        cond: Cond | None = ...,
     ) -> TimingPortSpec: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
@@ -202,11 +250,18 @@ class TimingPortSpec:
 @final
 class Retain:
     __match_args__: Final = ("delay",)
-    def __new__(cls, delay: DelayValues) -> Retain: ...
+    def __new__(
+        cls,
+        delay: DelayValues,
+    ) -> Retain: ...
     @property
     def delay(self) -> DelayValues: ...
     def map(self, fn: Callable[[Decimal], Number]) -> Retain: ...
-    def replace(self, *, delay: DelayValues = ...) -> Retain: ...
+    def replace(
+        self,
+        *,
+        delay: DelayValues = ...,
+    ) -> Retain: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
@@ -249,6 +304,262 @@ class ArcKey:
         ccond: Cond | None = ...,
         name: str | None = ...,
     ) -> ArcKey: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Iopath:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        input: PortSpec,  # noqa: A002
+        output: PortSpec,
+        retain: Sequence[Retain] = (),
+    ) -> Iopath: ...
+    @property
+    def mode(self) -> DelayMode: ...
+    @property
+    def delay(self) -> DelayValues: ...
+    @property
+    def cond(self) -> Cond | CondElse | None: ...
+    @property
+    def input(self) -> PortSpec: ...
+    @property
+    def output(self) -> PortSpec: ...
+    @property
+    def retain(self) -> tuple[Retain, ...]: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        input: PortSpec = ...,  # noqa: A002
+        output: PortSpec = ...,
+        retain: Sequence[Retain] = ...,
+    ) -> Iopath: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Port:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        port: PortSpec,
+    ) -> Port: ...
+    @property
+    def mode(self) -> DelayMode: ...
+    @property
+    def delay(self) -> DelayValues: ...
+    @property
+    def cond(self) -> Cond | CondElse | None: ...
+    @property
+    def port(self) -> PortSpec: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        port: PortSpec = ...,
+    ) -> Port: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Interconnect:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        source: PortSpec,
+        load: PortSpec,
+    ) -> Interconnect: ...
+    @property
+    def mode(self) -> DelayMode: ...
+    @property
+    def delay(self) -> DelayValues: ...
+    @property
+    def cond(self) -> Cond | CondElse | None: ...
+    @property
+    def source(self) -> PortSpec: ...
+    @property
+    def load(self) -> PortSpec: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        source: PortSpec = ...,
+        load: PortSpec = ...,
+    ) -> Interconnect: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Device:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        output: PortSpec | None,
+    ) -> Device: ...
+    @property
+    def mode(self) -> DelayMode: ...
+    @property
+    def delay(self) -> DelayValues: ...
+    @property
+    def cond(self) -> Cond | CondElse | None: ...
+    @property
+    def output(self) -> PortSpec | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        output: PortSpec | None = ...,
+    ) -> Device: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class NetDelay:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        net: str,
+    ) -> NetDelay: ...
+    @property
+    def mode(self) -> DelayMode: ...
+    @property
+    def delay(self) -> DelayValues: ...
+    @property
+    def cond(self) -> Cond | CondElse | None: ...
+    @property
+    def net(self) -> str: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        net: str = ...,
+    ) -> NetDelay: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class PathPulse:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        path: tuple[str, str] | None,
+        reject: Values,
+        error: Values | None = None,
+    ) -> PathPulse: ...
+    @property
+    def path(self) -> tuple[str, str] | None: ...
+    @property
+    def reject(self) -> Values: ...
+    @property
+    def error(self) -> Values | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        path: tuple[str, str] | None = ...,
+        reject: Values = ...,
+        error: Values | None = ...,
+    ) -> PathPulse: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class PathPulsePercent:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        path: tuple[str, str] | None,
+        reject: Values,
+        error: Values | None = None,
+    ) -> PathPulsePercent: ...
+    @property
+    def path(self) -> tuple[str, str] | None: ...
+    @property
+    def reject(self) -> Values: ...
+    @property
+    def error(self) -> Values | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        path: tuple[str, str] | None = ...,
+        reject: Values = ...,
+        error: Values | None = ...,
+    ) -> PathPulsePercent: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...

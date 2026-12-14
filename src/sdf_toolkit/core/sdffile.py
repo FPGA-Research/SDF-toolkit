@@ -315,6 +315,8 @@ def entry_to_dict(entry: Entry) -> dict[str, Any]:
     A ``CONDELSE`` becomes an empty mapping, so it stays distinct from an
     absent condition, which becomes None.
     """
+    if isinstance(entry, DelayEntry | PulseEntry):
+        return {"type": str(entry.type), **_plain_fields(field_values(entry).items())}
     return {"type": str(entry.type), **asdict(entry, dict_factory=_plain_fields)}
 
 

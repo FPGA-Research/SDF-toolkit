@@ -354,8 +354,7 @@ class TestValidate:
     @pytest.mark.parametrize(
         "make",
         [
-            lambda v: replace(
-                _iopath(edge=None, delay=1.0),
+            lambda v: _iopath(edge=None, delay=1.0).replace(
                 delay=DelayValues.of(Values.uniform(0), v),
             ),
             lambda v: replace(_setup(data=TimingPortSpec("D"), limit=1.0), limit=v),
@@ -528,8 +527,7 @@ class TestQuery:
 
     @pytest.mark.parametrize("bounds", [{"min_delay": 0.0}, {"max_delay": 9.0}])
     def test_threshold_on_missing_corner_raises(self, bounds):
-        typ_only = replace(
-            _iopath(edge=None, delay=1.0),
+        typ_only = _iopath(edge=None, delay=1.0).replace(
             delay=DelayValues.of(Values(typ=1.0)),
         )
         with pytest.raises(MissingDelayError, match="DFF ff0"):
@@ -600,12 +598,10 @@ class TestDiff:
                 [ValueField(slot=ValueSlot.LIMIT, corner=c) for c in Corner],
             ),
             (
-                replace(
-                    _iopath(edge=None, delay=1.0),
+                _iopath(edge=None, delay=1.0).replace(
                     delay=DelayValues(rvalues=(Values.uniform(1.0),) * 12),
                 ),
-                replace(
-                    _iopath(edge=None, delay=1.0),
+                _iopath(edge=None, delay=1.0).replace(
                     delay=DelayValues(rvalues=(Values.uniform(1.0),) * 2),
                 ),
                 [RvalueCountField()],
@@ -893,8 +889,8 @@ class TestReport:
         assert "Validation Issues" in text
 
     def test_report_counts_delays_without_value(self):
-        typ_only = replace(
-            _iopath(edge=None, delay=1.0), delay=DelayValues.of(Values(typ=1.0))
+        typ_only = _iopath(edge=None, delay=1.0).replace(
+            delay=DelayValues.of(Values(typ=1.0))
         )
         text = generate_report(_one_cell(typ_only), corner=Corner.MAX)
         assert "Delays Without Value" in text

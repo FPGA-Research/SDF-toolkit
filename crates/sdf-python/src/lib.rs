@@ -62,7 +62,14 @@ macro_rules! model_classes {
             delays::PyPortSpec,
             delays::PyTimingPortSpec,
             delays::PyRetain,
-            delays::PyArcKey
+            delays::PyArcKey,
+            delays::PyIopath,
+            delays::PyPort,
+            delays::PyInterconnect,
+            delays::PyDevice,
+            delays::PyNetDelay,
+            delays::PyPathPulse,
+            delays::PyPathPulsePercent
         )
     };
 }

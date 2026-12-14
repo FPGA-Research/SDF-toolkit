@@ -107,16 +107,16 @@ def _scaled(entry: Entry, rescale: Callable[[Decimal], Decimal]) -> Entry:
     """Return *entry* with *rescale* applied to every value."""
     match entry:
         case Iopath():
-            return replace(
-                entry,
+            return entry.replace(
                 delay=entry.delay.map(rescale),
                 retain=tuple(r.map(rescale) for r in entry.retain),
             )
-        case Port() | Interconnect() | Device() | NetDelay() | Label():
+        case Port() | Interconnect() | Device() | NetDelay():
+            return entry.replace(delay=entry.delay.map(rescale))
+        case Label():
             return replace(entry, delay=entry.delay.map(rescale))
         case PathPulse():
-            return replace(
-                entry,
+            return entry.replace(
                 reject=entry.reject.map(rescale),
                 error=None if entry.error is None else entry.error.map(rescale),
             )

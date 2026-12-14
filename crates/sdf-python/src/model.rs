@@ -226,3 +226,11 @@ macro_rules! model {
         }
     };
 }
+
+pub trait EntryClass {
+    fn entry(&self) -> sdf::Entry;
+
+    fn key(&self) -> crate::delays::PyArcKey {
+        crate::delays::PyArcKey(self.entry().key())
+    }
+}
