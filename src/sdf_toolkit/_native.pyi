@@ -16,19 +16,25 @@ from sdf_toolkit.core.values import Number
 
 __all__ = [
     "ArcKey",
+    "Arrival",
     "BidirectSkew",
     "Cond",
     "CondElse",
+    "ConstraintPath",
     "DelayValues",
+    "Departure",
     "Device",
+    "DiffConstraint",
     "Hold",
     "Interconnect",
     "Iopath",
     "NetDelay",
     "NoChange",
+    "PathConstraint",
     "PathPulse",
     "PathPulsePercent",
     "Period",
+    "PeriodConstraint",
     "Port",
     "PortSpec",
     "PulseLimits",
@@ -39,9 +45,14 @@ __all__ = [
     "Setup",
     "SetupHold",
     "Skew",
+    "SkewConstraint",
+    "Slack",
+    "SumConstraint",
     "Timescale",
     "TimingPortSpec",
     "Values",
+    "Waveform",
+    "WaveformEdge",
     "Width",
     "emit_sdf",
     "field_values",
@@ -73,6 +84,17 @@ type _Model = (
     | NoChange
     | Width
     | Period
+    | PathConstraint
+    | ConstraintPath
+    | SumConstraint
+    | DiffConstraint
+    | PeriodConstraint
+    | SkewConstraint
+    | Arrival
+    | Departure
+    | Slack
+    | WaveformEdge
+    | Waveform
 )
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
@@ -958,6 +980,373 @@ class Period:
         port: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Period: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class PathConstraint:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        ports: Sequence[str],
+        rise: Values,
+        fall: Values,
+        name: str | None = None,
+    ) -> PathConstraint: ...
+    @property
+    def ports(self) -> tuple[str, ...]: ...
+    @property
+    def rise(self) -> Values: ...
+    @property
+    def fall(self) -> Values: ...
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        ports: Sequence[str] = ...,
+        rise: Values = ...,
+        fall: Values = ...,
+        name: str | None = ...,
+    ) -> PathConstraint: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class ConstraintPath:
+    __match_args__: Final = ()
+    def __new__(
+        cls,
+        *,
+        start: str,
+        end: str,
+    ) -> ConstraintPath: ...
+    @property
+    def start(self) -> str: ...
+    @property
+    def end(self) -> str: ...
+    def replace(
+        self,
+        *,
+        start: str = ...,
+        end: str = ...,
+    ) -> ConstraintPath: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class SumConstraint:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        paths: Sequence[ConstraintPath],
+        rise: Values,
+        fall: Values | None = None,
+    ) -> SumConstraint: ...
+    @property
+    def paths(self) -> tuple[ConstraintPath, ...]: ...
+    @property
+    def rise(self) -> Values: ...
+    @property
+    def fall(self) -> Values | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        paths: Sequence[ConstraintPath] = ...,
+        rise: Values = ...,
+        fall: Values | None = ...,
+    ) -> SumConstraint: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class DiffConstraint:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        paths: Sequence[ConstraintPath],
+        rise: Values,
+        fall: Values | None = None,
+    ) -> DiffConstraint: ...
+    @property
+    def paths(self) -> tuple[ConstraintPath, ...]: ...
+    @property
+    def rise(self) -> Values: ...
+    @property
+    def fall(self) -> Values | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        paths: Sequence[ConstraintPath] = ...,
+        rise: Values = ...,
+        fall: Values | None = ...,
+    ) -> DiffConstraint: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class PeriodConstraint:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: str,
+        limit: Values,
+        exception: Sequence[str] = (),
+    ) -> PeriodConstraint: ...
+    @property
+    def port(self) -> str: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def exception(self) -> tuple[str, ...]: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        limit: Values = ...,
+        exception: Sequence[str] = ...,
+    ) -> PeriodConstraint: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class SkewConstraint:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: PortSpec,
+        limit: Values,
+    ) -> SkewConstraint: ...
+    @property
+    def port(self) -> PortSpec: ...
+    @property
+    def limit(self) -> Values: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: PortSpec = ...,
+        limit: Values = ...,
+    ) -> SkewConstraint: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Arrival:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: str,
+        earliest_rise: Values,
+        latest_rise: Values,
+        earliest_fall: Values,
+        latest_fall: Values,
+        reference: PortSpec | None = None,
+    ) -> Arrival: ...
+    @property
+    def port(self) -> str: ...
+    @property
+    def earliest_rise(self) -> Values: ...
+    @property
+    def latest_rise(self) -> Values: ...
+    @property
+    def earliest_fall(self) -> Values: ...
+    @property
+    def latest_fall(self) -> Values: ...
+    @property
+    def reference(self) -> PortSpec | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        earliest_rise: Values = ...,
+        latest_rise: Values = ...,
+        earliest_fall: Values = ...,
+        latest_fall: Values = ...,
+        reference: PortSpec | None = ...,
+    ) -> Arrival: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Departure:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: str,
+        earliest_rise: Values,
+        latest_rise: Values,
+        earliest_fall: Values,
+        latest_fall: Values,
+        reference: PortSpec | None = None,
+    ) -> Departure: ...
+    @property
+    def port(self) -> str: ...
+    @property
+    def earliest_rise(self) -> Values: ...
+    @property
+    def latest_rise(self) -> Values: ...
+    @property
+    def earliest_fall(self) -> Values: ...
+    @property
+    def latest_fall(self) -> Values: ...
+    @property
+    def reference(self) -> PortSpec | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        earliest_rise: Values = ...,
+        latest_rise: Values = ...,
+        earliest_fall: Values = ...,
+        latest_fall: Values = ...,
+        reference: PortSpec | None = ...,
+    ) -> Departure: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Slack:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: str,
+        rise_setup: Values,
+        fall_setup: Values,
+        rise_hold: Values,
+        fall_hold: Values,
+        period: Number | None = None,
+    ) -> Slack: ...
+    @property
+    def port(self) -> str: ...
+    @property
+    def rise_setup(self) -> Values: ...
+    @property
+    def fall_setup(self) -> Values: ...
+    @property
+    def rise_hold(self) -> Values: ...
+    @property
+    def fall_hold(self) -> Values: ...
+    @property
+    def period(self) -> Decimal | None: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        rise_setup: Values = ...,
+        fall_setup: Values = ...,
+        rise_hold: Values = ...,
+        fall_hold: Values = ...,
+        period: Number | None = ...,
+    ) -> Slack: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class WaveformEdge:
+    __match_args__: Final = ("edge", "offsets")
+    def __new__(
+        cls,
+        edge: EdgeType,
+        offsets: Sequence[Number],
+    ) -> WaveformEdge: ...
+    @property
+    def edge(self) -> EdgeType: ...
+    @property
+    def offsets(self) -> tuple[Decimal, ...]: ...
+    def replace(
+        self,
+        *,
+        edge: EdgeType = ...,
+        offsets: Sequence[Number] = ...,
+    ) -> WaveformEdge: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Waveform:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        port: str,
+        period: Number,
+        edges: Sequence[WaveformEdge],
+    ) -> Waveform: ...
+    @property
+    def port(self) -> str: ...
+    @property
+    def period(self) -> Decimal: ...
+    @property
+    def edges(self) -> tuple[WaveformEdge, ...]: ...
+    @property
+    def pins(self) -> tuple[PortSpec, ...]: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        period: Number = ...,
+        edges: Sequence[WaveformEdge] = ...,
+    ) -> Waveform: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...

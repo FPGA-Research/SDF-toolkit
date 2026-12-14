@@ -140,28 +140,25 @@ def _scaled(entry: Entry, rescale: Callable[[Decimal], Decimal]) -> Entry:
                 second_limit=entry.second_limit.map(rescale),
             )
         case PathConstraint():
-            return replace(
-                entry, rise=entry.rise.map(rescale), fall=entry.fall.map(rescale)
+            return entry.replace(
+                rise=entry.rise.map(rescale), fall=entry.fall.map(rescale)
             )
         case SumConstraint() | DiffConstraint():
-            return replace(
-                entry,
+            return entry.replace(
                 rise=entry.rise.map(rescale),
                 fall=None if entry.fall is None else entry.fall.map(rescale),
             )
         case PeriodConstraint() | SkewConstraint():
-            return replace(entry, limit=entry.limit.map(rescale))
+            return entry.replace(limit=entry.limit.map(rescale))
         case Arrival() | Departure():
-            return replace(
-                entry,
+            return entry.replace(
                 earliest_rise=entry.earliest_rise.map(rescale),
                 latest_rise=entry.latest_rise.map(rescale),
                 earliest_fall=entry.earliest_fall.map(rescale),
                 latest_fall=entry.latest_fall.map(rescale),
             )
         case Slack():
-            return replace(
-                entry,
+            return entry.replace(
                 rise_setup=entry.rise_setup.map(rescale),
                 fall_setup=entry.fall_setup.map(rescale),
                 rise_hold=entry.rise_hold.map(rescale),
@@ -169,11 +166,10 @@ def _scaled(entry: Entry, rescale: Callable[[Decimal], Decimal]) -> Entry:
                 period=None if entry.period is None else rescale(entry.period),
             )
         case Waveform():
-            return replace(
-                entry,
+            return entry.replace(
                 period=rescale(entry.period),
                 edges=tuple(
-                    replace(e, offsets=tuple(rescale(o) for o in e.offsets))
+                    e.replace(offsets=tuple(rescale(o) for o in e.offsets))
                     for e in entry.edges
                 ),
             )

@@ -8,6 +8,7 @@ mod delays;
 mod enums;
 mod errors;
 mod from_python;
+mod timingenv;
 mod to_python;
 mod values;
 
@@ -81,7 +82,18 @@ macro_rules! model_classes {
             checks::PyBidirectSkew,
             checks::PyNoChange,
             checks::PyWidth,
-            checks::PyPeriod
+            checks::PyPeriod,
+            timingenv::PyPathConstraint,
+            timingenv::PyConstraintPath,
+            timingenv::PySumConstraint,
+            timingenv::PyDiffConstraint,
+            timingenv::PyPeriodConstraint,
+            timingenv::PySkewConstraint,
+            timingenv::PyArrival,
+            timingenv::PyDeparture,
+            timingenv::PySlack,
+            timingenv::PyWaveformEdge,
+            timingenv::PyWaveform
         )
     };
 }

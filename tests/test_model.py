@@ -50,7 +50,19 @@ from sdf_toolkit.core.sdffile import (
     entry_from_dict,
     entry_to_dict,
 )
-from sdf_toolkit.core.timingenv import PathConstraint
+from sdf_toolkit.core.timingenv import (
+    Arrival,
+    ConstraintPath,
+    Departure,
+    DiffConstraint,
+    PathConstraint,
+    PeriodConstraint,
+    SkewConstraint,
+    Slack,
+    SumConstraint,
+    Waveform,
+    WaveformEdge,
+)
 from sdf_toolkit.core.values import (
     DelayValues,
     MissingDelayError,
@@ -292,6 +304,8 @@ _MODEL_OBJECTS = [
     TimingPortSpec("D", cond=Cond("EN")),
     Retain(_LIMITED),
     _ARC_KEY,
+    ConstraintPath(start="a", end="b"),
+    WaveformEdge(EdgeType.NEGEDGE, (Decimal("4.5"), 5)),
 ]
 
 
@@ -462,6 +476,7 @@ class TestScalar:
 _PIN_A = PortSpec("A")
 _PIN_Y = PortSpec("Y")
 _POS_CLK = TimingPortSpec("CLK", edge=EdgeType.POSEDGE)
+_PATH_AB = ConstraintPath(start="a", end="b")
 _DATA_EN = TimingPortSpec("D", cond=Cond("EN == 1'b1", name="en"))
 
 _ENTRIES: list[Entry] = [
@@ -515,6 +530,41 @@ _ENTRIES: list[Entry] = [
     NoChange(control=_POS_CLK, data=_DATA_EN, setup=_v(1), hold=_v(2)),
     Period(port=_POS_CLK, limit=_v(4)),
     PathConstraint(ports=("a.Y", "b.A"), rise=_v(1), fall=_v(2)),
+    SumConstraint(paths=(_PATH_AB, _PATH_AB), rise=_v(-1)),
+    DiffConstraint(paths=(_PATH_AB, _PATH_AB), rise=_v(1), fall=_v(2)),
+    PeriodConstraint(port="clk", limit=_v(1), exception=("u1", "")),
+    SkewConstraint(port=_PIN_A, limit=_v(1)),
+    Arrival(
+        port="a",
+        earliest_rise=_v(1),
+        latest_rise=_v(2),
+        earliest_fall=_v(1),
+        latest_fall=_v(2),
+        reference=PortSpec("clk", EdgeType.POSEDGE),
+    ),
+    Departure(
+        port="y",
+        earliest_rise=_v(1),
+        latest_rise=_v(2),
+        earliest_fall=_v(1),
+        latest_fall=_v(2),
+    ),
+    Slack(
+        port="a",
+        rise_setup=_v(1),
+        fall_setup=_v(1),
+        rise_hold=_v(-1),
+        fall_hold=_v(1),
+        period=10,
+    ),
+    Waveform(
+        port="clk",
+        period=10,
+        edges=(
+            WaveformEdge(EdgeType.POSEDGE, (0,)),
+            WaveformEdge(EdgeType.NEGEDGE, (5,)),
+        ),
+    ),
 ]
 
 
@@ -548,6 +598,34 @@ class TestEntries:
                 {"control": _DATA_EN},
             ),
             (Width(port=_POS_CLK, limit=_v(1)), {"limit": _v(-1)}),
+            (
+                PathConstraint(ports=("a", "b"), rise=_v(1), fall=_v(1)),
+                {"ports": ("a",)},
+            ),
+            (
+                DiffConstraint(paths=(_PATH_AB, _PATH_AB), rise=_v(1)),
+                {"paths": (_PATH_AB,) * 3},
+            ),
+            (
+                Departure(
+                    port="y",
+                    earliest_rise=_v(1),
+                    latest_rise=_v(1),
+                    earliest_fall=_v(1),
+                    latest_fall=_v(1),
+                ),
+                {"reference": _PIN_A},
+            ),
+            (
+                Slack(
+                    port="a",
+                    rise_setup=_v(1),
+                    fall_setup=_v(1),
+                    rise_hold=_v(1),
+                    fall_hold=_v(1),
+                ),
+                {"period": -1},
+            ),
             (
                 BidirectSkew(
                     first=_POS_CLK,

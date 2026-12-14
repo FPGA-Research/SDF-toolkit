@@ -315,7 +315,7 @@ def entry_to_dict(entry: Entry) -> dict[str, Any]:
     A ``CONDELSE`` becomes an empty mapping, so it stays distinct from an
     absent condition, which becomes None.
     """
-    if isinstance(entry, DelayEntry | PulseEntry | TimingCheck):
+    if isinstance(entry, DelayEntry | PulseEntry | TimingCheck | TimingEnvEntry):
         return {"type": str(entry.type), **_plain_fields(field_values(entry).items())}
     return {"type": str(entry.type), **asdict(entry, dict_factory=_plain_fields)}
 
@@ -336,7 +336,16 @@ def _plain(value: object) -> object:
             }
         case tuple():
             return tuple(map(_plain, value))
-        case Cond() | CondElse() | PortSpec() | TimingPortSpec() | Retain() | ArcKey():
+        case (
+            Cond()
+            | CondElse()
+            | PortSpec()
+            | TimingPortSpec()
+            | Retain()
+            | ArcKey()
+            | ConstraintPath()
+            | WaveformEdge()
+        ):
             return _plain_fields(field_values(value).items())
         case _:
             return value
