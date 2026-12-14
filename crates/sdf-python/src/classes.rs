@@ -1,6 +1,5 @@
 use pyo3::prelude::*;
 
-#[expect(dead_code)]
 pub struct Classes<'py> {
     pub decimal: Bound<'py, PyAny>,
     pub edge_type: Bound<'py, PyAny>,
