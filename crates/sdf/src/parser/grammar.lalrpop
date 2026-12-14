@@ -1,0 +1,345 @@
+use lalrpop_util::ParseError;
+use crate::entries::{Cond, CondPairKind, ConstraintPath, EdgeEnvKind, Entry, LimitCheck, LimitCheckKind, OnePortKind, PathSetKind, PortSpec, PulseKind, Retain, Skew, TimingPortSpec, WaveformEdge};
+use crate::enums::{DelayMode, Divider, EdgeType};
+use crate::file::{Header, SdfFile};
+use crate::number::Number;
+use crate::values::{DelayValues, Delval, PulseLimits, Values};
+use super::ParseOptions;
+use super::lark::Terminal;
+use super::lexer::Tok;
+use super::lower::{self, CellBlock, EqPart, Equation, Failure, Item, Pending};
+
+grammar<'input, 'options>(options: &'options ParseOptions);
+
+extern {
+    type Location = usize;
+    type Error = Failure;
+
+    enum Tok<'input> {
+        "END" => Tok::End,
+        "LPAR" => Tok::LPar,
+        "RPAR" => Tok::RPar,
+        "COLON" => Tok::Colon,
+        "ASTERISK" => Tok::Asterisk,
+        "DOT" => Tok::Dot,
+        "SLASH" => Tok::Slash,
+        "QSTRING" => Tok::QString(<&'input str>),
+        "Word" => Tok::Word(<&'input str>),
+        "NumWord" => Tok::NumWord(<&'input str>),
+        "UNum" => Tok::UNum(<&'input str>),
+        "Num" => Tok::Num(<&'input str>),
+        "EdgeNum" => Tok::EdgeNum(<&'input str>),
+        "EdgeNumWord" => Tok::EdgeNumWord(<&'input str>),
+        "EdgeWord" => Tok::EdgeWord(<&'input str>),
+        "EQNUMBER" => Tok::EqNum(<&'input str>),
+        "SCALARCONSTANT" => Tok::Scalar(<&'input str>),
+        "PATHPULSEPERCENT" => Tok::Kw(Terminal::Pathpulsepercent, <&'input str>),
+        "PERIODCONSTRAINT" => Tok::Kw(Terminal::Periodconstraint, <&'input str>),
+        "PATHCONSTRAINT" => Tok::Kw(Terminal::Pathconstraint, <&'input str>),
+        "SKEWCONSTRAINT" => Tok::Kw(Terminal::Skewconstraint, <&'input str>),
+        "BIDIRECTSKEW" => Tok::Kw(Terminal::Bidirectskew, <&'input str>),
+        "INTERCONNECT" => Tok::Kw(Terminal::Interconnect, <&'input str>),
+        "TEMPERATURE" => Tok::Kw(Terminal::Temperature, <&'input str>),
+        "TIMINGCHECK" => Tok::Kw(Terminal::Timingcheck, <&'input str>),
+        "SDFVERSION" => Tok::Kw(Terminal::Sdfversion, <&'input str>),
+        "DELAYFILE" => Tok::Kw(Terminal::Delayfile, <&'input str>),
+        "DEPARTURE" => Tok::Kw(Terminal::Departure, <&'input str>),
+        "EXCEPTION" => Tok::Kw(Terminal::Exception, <&'input str>),
+        "INCREMENT" => Tok::Kw(Terminal::Increment, <&'input str>),
+        "PATHPULSE" => Tok::Kw(Terminal::Pathpulse, <&'input str>),
+        "SETUPHOLD" => Tok::Kw(Terminal::Setuphold, <&'input str>),
+        "TIMESCALE" => Tok::Kw(Terminal::Timescale, <&'input str>),
+        "TIMINGENV" => Tok::Kw(Terminal::Timingenv, <&'input str>),
+        "ABSOLUTE" => Tok::Kw(Terminal::Absolute, <&'input str>),
+        "CELLTYPE" => Tok::Kw(Terminal::Celltype, <&'input str>),
+        "INSTANCE" => Tok::Kw(Terminal::Instance, <&'input str>),
+        "NETDELAY" => Tok::Kw(Terminal::Netdelay, <&'input str>),
+        "NOCHANGE" => Tok::Kw(Terminal::Nochange, <&'input str>),
+        "RECOVERY" => Tok::Kw(Terminal::Recovery, <&'input str>),
+        "WAVEFORM" => Tok::Kw(Terminal::Waveform, <&'input str>),
+        "ARRIVAL" => Tok::Kw(Terminal::Arrival, <&'input str>),
+        "DIVIDER" => Tok::Kw(Terminal::Divider, <&'input str>),
+        "INCLUDE" => Tok::Kw(Terminal::Include, <&'input str>),
+        "NEGEDGE" => Tok::Kw(Terminal::Negedge, <&'input str>),
+        "POSEDGE" => Tok::Kw(Terminal::Posedge, <&'input str>),
+        "PROCESS" => Tok::Kw(Terminal::Process, <&'input str>),
+        "PROGRAM" => Tok::Kw(Terminal::Program, <&'input str>),
+        "REMOVAL" => Tok::Kw(Terminal::Removal, <&'input str>),
+        "VERSION" => Tok::Kw(Terminal::Version, <&'input str>),
+        "VOLTAGE" => Tok::Kw(Terminal::Voltage, <&'input str>),
+        "DESIGN" => Tok::Kw(Terminal::Design, <&'input str>),
+        "DEVICE" => Tok::Kw(Terminal::Device, <&'input str>),
+        "IOPATH" => Tok::Kw(Terminal::Iopath, <&'input str>),
+        "PERIOD" => Tok::Kw(Terminal::Period, <&'input str>),
+        "RECREM" => Tok::Kw(Terminal::Recrem, <&'input str>),
+        "RETAIN" => Tok::Kw(Terminal::Retain, <&'input str>),
+        "VENDOR" => Tok::Kw(Terminal::Vendor, <&'input str>),
+        "CCOND" => Tok::Kw(Terminal::Ccond, <&'input str>),
+        "DELAY" => Tok::Kw(Terminal::Delay, <&'input str>),
+        "LABEL" => Tok::Kw(Terminal::Label, <&'input str>),
+        "SCOND" => Tok::Kw(Terminal::Scond, <&'input str>),
+        "SETUP" => Tok::Kw(Terminal::Setup, <&'input str>),
+        "SLACK" => Tok::Kw(Terminal::Slack, <&'input str>),
+        "WIDTH" => Tok::Kw(Terminal::Width, <&'input str>),
+        "CELL" => Tok::Kw(Terminal::Cell, <&'input str>),
+        "DATE" => Tok::Kw(Terminal::Date, <&'input str>),
+        "DIFF" => Tok::Kw(Terminal::Diff, <&'input str>),
+        "HOLD" => Tok::Kw(Terminal::Hold, <&'input str>),
+        "NAME" => Tok::Kw(Terminal::Name, <&'input str>),
+        "PORT" => Tok::Kw(Terminal::Port, <&'input str>),
+        "SKEW" => Tok::Kw(Terminal::Skew, <&'input str>),
+        "SUM" => Tok::Kw(Terminal::Sum, <&'input str>),
+        "COND" => Tok::Kw(Terminal::Cond, <&'input str>),
+        "CONDELSE" => Tok::Kw(Terminal::Condelse, <&'input str>),
+        "PLUS" => Tok::Op(Terminal::Plus, <&'input str>),
+        "MINUS" => Tok::Op(Terminal::Minus, <&'input str>),
+        "OP_SLASH" => Tok::Op(Terminal::Slash, <&'input str>),
+        "MODULO" => Tok::Op(Terminal::Modulo, <&'input str>),
+        "LOGIC_NOT" => Tok::Op(Terminal::LogicNot, <&'input str>),
+        "BIT_NOT" => Tok::Op(Terminal::BitNot, <&'input str>),
+        "LOGIC_AND" => Tok::Op(Terminal::LogicAnd, <&'input str>),
+        "BIT_AND" => Tok::Op(Terminal::BitAnd, <&'input str>),
+        "NAND" => Tok::Op(Terminal::Nand, <&'input str>),
+        "LOGIC_OR" => Tok::Op(Terminal::LogicOr, <&'input str>),
+        "BIT_OR" => Tok::Op(Terminal::BitOr, <&'input str>),
+        "NOR" => Tok::Op(Terminal::Nor, <&'input str>),
+        "XOR" => Tok::Op(Terminal::Xor, <&'input str>),
+        "XNOR" => Tok::Op(Terminal::Xnor, <&'input str>),
+        "EQUAL" => Tok::Op(Terminal::Equal, <&'input str>),
+        "NEQUAL" => Tok::Op(Terminal::Nequal, <&'input str>),
+        "CASEEQUAL" => Tok::Op(Terminal::Caseequal, <&'input str>),
+        "CASENEQUAL" => Tok::Op(Terminal::Casenequal, <&'input str>),
+        "LEFTSHIFT" => Tok::Op(Terminal::Leftshift, <&'input str>),
+        "RIGHTSHIFT" => Tok::Op(Terminal::Rightshift, <&'input str>),
+        "GT" => Tok::Op(Terminal::Gt, <&'input str>),
+        "GTE" => Tok::Op(Terminal::Gte, <&'input str>),
+        "LT" => Tok::Op(Terminal::Lt, <&'input str>),
+        "LTE" => Tok::Op(Terminal::Lte, <&'input str>),
+    }
+}
+
+pub SdfFile: SdfFile = {
+    "LPAR" "DELAYFILE" <items:SdfItem*> "RPAR" "END" => lower::assemble(items),
+    "LPAR" "DELAYFILE" SdfItem* "END" =>? Err(ParseError::User { error: Failure::Unclosed }),
+};
+
+SdfItem: Item = {
+    HeaderItem => Item::Header(<>),
+    Cell => Item::Cell(<>),
+    "LPAR" "INCLUDE" <at:@L> <path:"QSTRING"> "RPAR" =>? lower::include(at, path).map_err(|error| ParseError::User { error }),
+};
+
+HeaderItem: Header = {
+    "LPAR" "SDFVERSION" <at:@L> <q:"QSTRING"> "RPAR" =>? lower::sdf_version(options, at, q).map_err(|error| ParseError::User { error }),
+    "LPAR" "DESIGN" <q:"QSTRING"?> "RPAR" => Header { design: Some(q.map(lower::unquote).unwrap_or_default()), ..Header::default() },
+    "LPAR" "DATE" <q:"QSTRING"?> "RPAR" => Header { date: Some(q.map(lower::unquote).unwrap_or_default()), ..Header::default() },
+    "LPAR" "VENDOR" <q:"QSTRING"?> "RPAR" => Header { vendor: Some(q.map(lower::unquote).unwrap_or_default()), ..Header::default() },
+    "LPAR" "PROGRAM" <q:"QSTRING"?> "RPAR" => Header { program: Some(q.map(lower::unquote).unwrap_or_default()), ..Header::default() },
+    "LPAR" "VERSION" <q:"QSTRING"?> "RPAR" => Header { version: Some(q.map(lower::unquote).unwrap_or_default()), ..Header::default() },
+    "LPAR" "PROCESS" <q:"QSTRING"?> "RPAR" => Header { process: Some(q.map(lower::unquote).unwrap_or_default()), ..Header::default() },
+    "LPAR" "VOLTAGE" <v:HeaderValue> "RPAR" => Header { voltage: Some(lower::triple_text(&v)), ..Header::default() },
+    "LPAR" "TEMPERATURE" <v:HeaderValue> "RPAR" => Header { temperature: Some(lower::triple_text(&v)), ..Header::default() },
+    "LPAR" "DIVIDER" "DOT" "RPAR" => Header { divider: Some(Divider::Dot), ..Header::default() },
+    "LPAR" "DIVIDER" "SLASH" "RPAR" => Header { divider: Some(Divider::Slash), ..Header::default() },
+    "LPAR" "TIMESCALE" <n:FloatText> <at:@L> <unit:Ident> "RPAR" =>? lower::timescale(options, n, at, unit).map_err(|error| ParseError::User { error }),
+};
+
+HeaderValue: Values = { Triple, Rvalue };
+
+Cell: CellBlock = "LPAR" "CELL" <celltype:CellType> <instance:Instance> <specs:TimingSpec*> "RPAR" => CellBlock {
+    celltype,
+    instance: instance.unwrap_or_default(),
+    entries: specs.into_iter().flatten().collect(),
+};
+
+CellType: String = "LPAR" "CELLTYPE" <q:"QSTRING"> "RPAR" => lower::unquote(q);
+
+Instance: Option<String> = "LPAR" "INSTANCE" <name:InstanceName?> "RPAR" => name.map(str::to_owned);
+
+InstanceName: &'input str = { Ident, "ASTERISK" => "*" };
+
+TimingSpec: Vec<Entry> = {
+    "LPAR" "TIMINGCHECK" <TCheck+> "RPAR",
+    "LPAR" "DELAY" <d:DelType+> "RPAR" => d.into_iter().flatten().collect(),
+    "LPAR" "TIMINGENV" <TeDef+> "RPAR",
+    "LPAR" <at:@L> "LABEL" <blocks:LabelType+> "RPAR" =>? lower::label(options, at, blocks).map_err(|error| ParseError::User { error }),
+    "LPAR" "INCLUDE" <at:@L> <path:"QSTRING"> "RPAR" =>? lower::include(at, path).map_err(|error| ParseError::User { error }),
+};
+
+DelType: Vec<Entry> = {
+    "LPAR" "ABSOLUTE" <defs:DelayDef+> "RPAR" => lower::finalise(defs, DelayMode::Absolute),
+    "LPAR" "INCREMENT" <defs:DelayDef+> "RPAR" => lower::finalise(defs, DelayMode::Increment),
+    "LPAR" "PATHPULSE" <b:PulseBody> "RPAR" =>? lower::path_pulse(PulseKind::Time, b).map(|e| vec![e]).map_err(|error| ParseError::User { error }),
+    "LPAR" "PATHPULSEPERCENT" <b:PulseBody> "RPAR" =>? lower::path_pulse(PulseKind::Percent, b).map(|e| vec![e]).map_err(|error| ParseError::User { error }),
+};
+
+PulseBody: lower::PulseBody<'input> = <path:(Ident Ident)?> <reject:ParenRvalue> <error:ParenRvalue?> => (path, reject, error);
+
+DelayDef: Vec<Pending> = {
+    PlainDelay => vec![<>],
+    "LPAR" <at:@L> "COND" <name:"QSTRING"?> <eq:Equation> <items:PlainDelay+> "RPAR" =>? lower::cond_delay(options, at, name, eq, items).map_err(|error| ParseError::User { error }),
+    "LPAR" <at:@L> "CONDELSE" <items:PlainDelay+> "RPAR" =>? lower::condelse_delay(options, at, items).map_err(|error| ParseError::User { error }),
+};
+
+PlainDelay: Pending = {
+    "LPAR" "IOPATH" <input:PortSpecA> <output:IdentNF> <retain:Retain*> <delay:DelvalList> "RPAR" => Pending::iopath(input, output, retain, delay),
+    "LPAR" "PORT" <port:Ident> <delay:DelvalList> "RPAR" => Pending::port(port, delay),
+    "LPAR" "INTERCONNECT" <source:Ident> <load:Ident> <delay:DelvalList> "RPAR" => Pending::interconnect(source, load, delay),
+    "LPAR" "DEVICE" <output:IdentNF?> <delay:DelvalList> "RPAR" => Pending::device(output, delay),
+    "LPAR" <at:@L> "NETDELAY" <net:Ident> <delay:DelvalList> "RPAR" =>? lower::netdelay(options, at, net, delay).map_err(|error| ParseError::User { error }),
+};
+
+Retain: Retain = "LPAR" <at:@L> "RETAIN" <d:Delval+> "RPAR" =>? lower::retain(options, at, d).map_err(|error| ParseError::User { error });
+
+DelvalList: DelayValues = <d:Delval+> =>? lower::delay_values(d).map_err(|error| ParseError::User { error });
+
+Delval: Delval = {
+    Rvalue => Delval::from(<>),
+    "LPAR" <value:ParenRvalue> <reject:ParenRvalue> "RPAR" => Delval { value, limits: Some(PulseLimits { reject, error: None }) },
+    "LPAR" <value:ParenRvalue> <reject:ParenRvalue> <error:ParenRvalue> "RPAR" => Delval { value, limits: Some(PulseLimits { reject, error: Some(error) }) },
+};
+
+Rvalue: Values = { Float => Values::uniform(<>), ParenRvalue };
+
+ParenRvalue: Values = {
+    "LPAR" <Float> "RPAR" => Values::uniform(<>),
+    "LPAR" <Triple> "RPAR",
+    "LPAR" "RPAR" => Values::default(),
+};
+
+Triple: Values = {
+    <min:Float> "COLON" <typ:Float?> "COLON" <max:Float?> => Values { min: Some(min), typ, max },
+    "COLON" <typ:Float> "COLON" <max:Float?> => Values { min: None, typ: Some(typ), max },
+    "COLON" "COLON" <max:Float> => Values { min: None, typ: None, max: Some(max) },
+};
+
+FloatText: &'input str = { "UNum", "Num", "EdgeNum" };
+
+Float: Number = FloatText => lower::number(<>);
+
+Equation: Equation = <first:EqTerm> <rest:(EqBinOp EqTerm)*> => {
+    let mut parts = first;
+    for (op, term) in rest {
+        parts.push(EqPart::Token(op));
+        parts.extend(term);
+    }
+    Equation::of(parts)
+};
+
+EqTerm: Vec<EqPart<'input>> = <ops:EqUnaryOp*> <atom:EqAtom> => {
+    let mut parts: Vec<EqPart> = ops.into_iter().map(EqPart::Token).collect();
+    parts.push(atom);
+    parts
+};
+
+EqAtom: EqPart<'input> = {
+    Ident => EqPart::Token(<>),
+    "EQNUMBER" => EqPart::Token(<>),
+    "SCALARCONSTANT" => EqPart::Token(<>),
+    "LPAR" <Equation> "RPAR" => EqPart::Group(<>.text()),
+};
+
+EqUnaryOp: &'input str = { "PLUS", "MINUS", "LOGIC_NOT", "BIT_NOT", "BIT_AND", "NAND", "BIT_OR", "NOR", "XOR", "XNOR" };
+
+EqBinOp: &'input str = {
+    "PLUS", "MINUS", "ASTERISK" => "*", "OP_SLASH", "MODULO", "LOGIC_AND", "BIT_AND", "LOGIC_OR", "BIT_OR", "XOR",
+    "XNOR", "EQUAL", "NEQUAL", "CASEEQUAL", "CASENEQUAL", "LEFTSHIFT", "RIGHTSHIFT", "GT", "LT", "GTE", "LTE",
+};
+
+Ident: &'input str = { IdentNF, "UNum", "EdgeNum", "NumWord", "EdgeNumWord" };
+
+IdentNF: &'input str = {
+    "Word", "EdgeWord", "DOT" => ".", "SLASH" => "/",
+    "PATHPULSEPERCENT", "PERIODCONSTRAINT", "PATHCONSTRAINT", "SKEWCONSTRAINT", "BIDIRECTSKEW", "INTERCONNECT",
+    "TEMPERATURE", "TIMINGCHECK", "SDFVERSION", "DELAYFILE", "DEPARTURE", "EXCEPTION", "INCREMENT", "PATHPULSE",
+    "SETUPHOLD", "TIMESCALE", "TIMINGENV", "ABSOLUTE", "CELLTYPE", "INSTANCE", "NETDELAY", "NOCHANGE", "RECOVERY",
+    "WAVEFORM", "ARRIVAL", "DIVIDER", "INCLUDE", "NEGEDGE", "POSEDGE", "PROCESS", "PROGRAM", "REMOVAL", "VERSION",
+    "VOLTAGE", "DESIGN", "DEVICE", "IOPATH", "PERIOD", "RECREM", "RETAIN", "VENDOR", "CCOND", "DELAY", "LABEL",
+    "SCOND", "SETUP", "SLACK", "WIDTH", "CELL", "DATE", "DIFF", "HOLD", "NAME", "PORT", "SKEW", "SUM", "COND",
+    "CONDELSE",
+};
+
+EdgeNF: EdgeType = { "POSEDGE" => EdgeType::Posedge, "NEGEDGE" => EdgeType::Negedge, "EdgeWord" => lower::edge(<>) };
+
+Edge: EdgeType = { EdgeNF, "EdgeNum" => lower::edge(<>), "EdgeNumWord" => lower::edge(<>) };
+
+PortEdge: PortSpec = "LPAR" <edge:Edge> <port:Ident> "RPAR" => PortSpec { port: port.to_owned(), edge: Some(edge) };
+
+PortEdgeNF: PortSpec = "LPAR" <edge:EdgeNF> <port:Ident> "RPAR" => PortSpec { port: port.to_owned(), edge: Some(edge) };
+
+PortSpecA: PortSpec = { Ident => PortSpec::plain(<>), PortEdge };
+
+PortSpecB: PortSpec = { IdentNF => PortSpec::plain(<>), PortEdge };
+
+PortSpecC: PortSpec = { IdentNF => PortSpec::plain(<>), PortEdgeNF };
+
+TimingPortA: TimingPortSpec = { PortSpecA => lower::timing_port(<>, None), CondPort };
+
+TimingPortB: TimingPortSpec = { PortSpecB => lower::timing_port(<>, None), CondPort };
+
+CondPort: TimingPortSpec = "LPAR" "COND" <name:"QSTRING"?> <eq:Equation> <port:PortSpecA> "RPAR" => lower::timing_port(port, Some(lower::cond(name, eq)));
+
+LimitCheckKind: LimitCheckKind = {
+    "SETUP" => LimitCheckKind::Setup,
+    "HOLD" => LimitCheckKind::Hold,
+    "RECOVERY" => LimitCheckKind::Recovery,
+    "REMOVAL" => LimitCheckKind::Removal,
+};
+
+OnePortKind: OnePortKind = { "WIDTH" => OnePortKind::Width, "PERIOD" => OnePortKind::Period };
+
+CondPairKind: CondPairKind = { "SETUPHOLD" => CondPairKind::SetupHold, "RECREM" => CondPairKind::Recrem };
+
+TCheck: Entry = {
+    "LPAR" <kind:LimitCheckKind> <data:TimingPortA> <reference:TimingPortB> <limit:Rvalue> "RPAR" => Entry::LimitCheck(LimitCheck { kind, data, reference, limit }),
+    "LPAR" <kind:OnePortKind> <port:TimingPortA> <limit:Rvalue> "RPAR" =>? lower::one_port(kind, port, limit).map_err(|error| ParseError::User { error }),
+    "LPAR" <kind:CondPairKind> <data:TimingPortA> <reference:TimingPortB> <first:Rvalue> <second:Rvalue> <scond:SCond?> <ccond:CCond?> "RPAR" =>? lower::cond_pair(kind, data, reference, (first, second), (scond, ccond)).map_err(|error| ParseError::User { error }),
+    "LPAR" "SKEW" <stamp:TimingPortA> <check:TimingPortB> <limit:Rvalue> "RPAR" => Entry::Skew(Skew { stamp, check, limit }),
+    "LPAR" <at:@L> "BIDIRECTSKEW" <first:TimingPortA> <second:TimingPortB> <a:Rvalue> <b:Rvalue> "RPAR" =>? lower::bidirectskew(options, at, (first, second), (a, b)).map_err(|error| ParseError::User { error }),
+    "LPAR" "NOCHANGE" <control:TimingPortA> <data:TimingPortB> <setup:Rvalue> <hold:Rvalue> "RPAR" =>? lower::nochange(control, data, setup, hold).map_err(|error| ParseError::User { error }),
+};
+
+SCond: Cond = "LPAR" "SCOND" <name:"QSTRING"?> <eq:Equation> "RPAR" => lower::cond(name, eq);
+
+CCond: Cond = "LPAR" "CCOND" <name:"QSTRING"?> <eq:Equation> "RPAR" => lower::cond(name, eq);
+
+TeDef: Entry = {
+    "LPAR" "PATHCONSTRAINT" <name:ConstraintName?> <first:PortSpecA> <second:PortSpecB> <rest:PortSpecC*> <rise:Rvalue> <fall:Rvalue> "RPAR" =>? {
+        let ports = [first, second].into_iter().chain(rest).collect();
+        lower::path_constraint(name, ports, rise, fall).map_err(|error| ParseError::User { error })
+    },
+    "LPAR" "SUM" <first:CPath> <second:CPath> <rest:CPathNF*> <rise:Rvalue> <fall:Rvalue?> "RPAR" =>? {
+        let paths = [first, second].into_iter().chain(rest).collect();
+        lower::path_set(PathSetKind::Sum, paths, rise, fall).map_err(|error| ParseError::User { error })
+    },
+    "LPAR" "DIFF" <first:CPath> <second:CPath> <rise:Rvalue> <fall:Rvalue?> "RPAR" =>? lower::path_set(PathSetKind::Diff, vec![first, second], rise, fall).map_err(|error| ParseError::User { error }),
+    "LPAR" "PERIODCONSTRAINT" <port:Ident> <limit:Rvalue> <exception:Exception?> "RPAR" =>? lower::period_constraint(port, limit, exception).map_err(|error| ParseError::User { error }),
+    "LPAR" "SKEWCONSTRAINT" <port:PortSpecA> <limit:Rvalue> "RPAR" =>? lower::skew_constraint(port, limit).map_err(|error| ParseError::User { error }),
+    "LPAR" <kind:EdgeEnvKind> <port:Ident> <times:Rvalue4> "RPAR" =>? lower::edge_env(kind, None, port, times).map_err(|error| ParseError::User { error }),
+    "LPAR" <kind:EdgeEnvKind> <reference:PortEdge> <port:IdentNF> <times:Rvalue4> "RPAR" =>? lower::edge_env(kind, Some(reference), port, times).map_err(|error| ParseError::User { error }),
+    "LPAR" "SLACK" <port:Ident> <times:Rvalue4> <period:Float?> "RPAR" =>? lower::slack(port, times, period).map_err(|error| ParseError::User { error }),
+    "LPAR" "WAVEFORM" <port:Ident> <period:Float> <edges:WaveEdge+> "RPAR" =>? lower::waveform(port, period, edges).map_err(|error| ParseError::User { error }),
+};
+
+EdgeEnvKind: EdgeEnvKind = { "ARRIVAL" => EdgeEnvKind::Arrival, "DEPARTURE" => EdgeEnvKind::Departure };
+
+Rvalue4: lower::Times = <a:Rvalue> <b:Rvalue> <c:Rvalue> <d:Rvalue> => [a, b, c, d];
+
+ConstraintName: String = "LPAR" "NAME" <q:"QSTRING"?> "RPAR" => q.map(lower::unquote).unwrap_or_default();
+
+CPath: ConstraintPath = "LPAR" <start:Ident> <end:Ident> "RPAR" => lower::constraint_path(start, end);
+
+CPathNF: ConstraintPath = "LPAR" <start:IdentNF> <end:Ident> "RPAR" => lower::constraint_path(start, end);
+
+Exception: Vec<String> = "LPAR" "EXCEPTION" <instances:Instance+> "RPAR" => instances.into_iter().map(Option::unwrap_or_default).collect();
+
+WaveEdge: WaveformEdge = "LPAR" <edge:PosNeg> <first:Float> <second:Float?> "RPAR" =>? lower::wave_edge(edge, first, second).map_err(|error| ParseError::User { error });
+
+PosNeg: EdgeType = { "POSEDGE" => EdgeType::Posedge, "NEGEDGE" => EdgeType::Negedge };
+
+LabelType: Vec<Entry> = {
+    "LPAR" "ABSOLUTE" <defs:LabelDef+> "RPAR" => lower::labels(defs, DelayMode::Absolute),
+    "LPAR" "INCREMENT" <defs:LabelDef+> "RPAR" => lower::labels(defs, DelayMode::Increment),
+};
+
+LabelDef: (String, DelayValues) = "LPAR" <name:Ident> <delay:DelvalList> "RPAR" => (name.to_owned(), delay);

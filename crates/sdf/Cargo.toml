@@ -9,8 +9,12 @@ repository.workspace = true
 [dependencies]
 bigdecimal.workspace = true
 indexmap.workspace = true
+lalrpop-util.workspace = true
 strum.workspace = true
 thiserror.workspace = true
+
+[build-dependencies]
+lalrpop.workspace = true
 
 [dev-dependencies]
 rstest.workspace = true

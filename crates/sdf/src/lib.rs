@@ -5,6 +5,7 @@ pub mod error;
 pub mod file;
 pub mod identifiers;
 pub mod number;
+pub mod parser;
 pub mod values;
 pub mod writer;
 
@@ -16,5 +17,6 @@ pub use enums::*;
 pub use error::{ModelError, NameError};
 pub use file::{Cells, Header, SdfFile};
 pub use number::Number;
+pub use parser::{ParseError, ParseOptions, PositionedError, SdfStandard, SyntaxError, parse_sdf};
 pub use values::{DelayValues, Delval, PulseLimits, RvalueCount, Timescale, TimescaleValue, Values};
 pub use writer::{CellTypeCase, emit_sdf};
