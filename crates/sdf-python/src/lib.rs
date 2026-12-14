@@ -2,15 +2,13 @@
 mod model;
 
 mod checks;
-mod classes;
 mod decimal;
 mod delays;
 mod enums;
 mod errors;
-mod from_python;
+mod file;
 mod sdffile;
 mod timingenv;
-mod to_python;
 mod values;
 
 use crate::model::{Model, kwargs};
@@ -29,12 +27,7 @@ fn standard(name: &str) -> PyResult<SdfStandard> {
 
 #[pyfunction]
 #[pyo3(signature = (text, *, standard, loose_cond))]
-fn parse_sdf<'py>(
-    py: Python<'py>,
-    text: &str,
-    standard: Option<&str>,
-    loose_cond: bool,
-) -> PyResult<Bound<'py, PyAny>> {
+fn parse_sdf(py: Python<'_>, text: &str, standard: Option<&str>, loose_cond: bool) -> PyResult<sdffile::PySDFFile> {
     let options = ParseOptions {
         standard: standard.map(self::standard).transpose()?,
         loose_cond,
@@ -42,13 +35,13 @@ fn parse_sdf<'py>(
     let file = py
         .detach(|| sdf::parser::parse_sdf(text, &options))
         .map_err(|e| errors::parse_error(py, e))?;
-    to_python::ToPython::new(py)?.file(&file)
+    file::file_object(py, file)
 }
 
 #[pyfunction]
 #[pyo3(signature = (timings, *, uppercase_celltype))]
-fn emit_sdf(py: Python<'_>, timings: &Bound<'_, PyAny>, uppercase_celltype: bool) -> PyResult<String> {
-    let file = from_python::FromPython::new(py)?.file(timings)?;
+fn emit_sdf(py: Python<'_>, timings: PyRef<'_, sdffile::PySDFFile>, uppercase_celltype: bool) -> PyResult<String> {
+    let file = file::sdf_file(py, &timings)?;
     let case = if uppercase_celltype {
         CellTypeCase::Upper
     } else {

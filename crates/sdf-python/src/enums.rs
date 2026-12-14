@@ -4,10 +4,12 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyString, PyType};
 use sdf::{Corner, DelayMode, Divider, EdgeSelect, EdgeType, EntryType, TimeUnit, Transition};
 use std::str::FromStr;
+use strum::IntoEnumIterator;
 
-pub trait PyEnum: FromStr + AsRef<str> + Copy {
+pub trait PyEnum: FromStr + AsRef<str> + Copy + PartialEq + IntoEnumIterator + 'static {
     const NAME: &'static str;
     fn class(py: Python<'_>) -> &'static PyOnceLock<Py<PyType>>;
+    fn members(py: Python<'_>) -> &'static PyOnceLock<Vec<(Self, Py<PyAny>)>>;
 }
 
 macro_rules! py_enum {
@@ -17,6 +19,11 @@ macro_rules! py_enum {
             fn class(_: Python<'_>) -> &'static PyOnceLock<Py<PyType>> {
                 static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
                 &CLASS
+            }
+
+            fn members(_: Python<'_>) -> &'static PyOnceLock<Vec<(Self, Py<PyAny>)>> {
+                static MEMBERS: PyOnceLock<Vec<($rust, Py<PyAny>)>> = PyOnceLock::new();
+                &MEMBERS
             }
         }
     };
@@ -32,9 +39,17 @@ py_enum!(EntryType, "EntryType");
 py_enum!(Divider, "Divider");
 
 pub fn member<T: PyEnum>(py: Python<'_>, value: T) -> PyResult<Bound<'_, PyAny>> {
-    T::class(py)
-        .import(py, "sdf_toolkit.core.enums", T::NAME)?
-        .call1((value.as_ref(),))
+    let members = T::members(py).get_or_try_init(py, || {
+        let class = T::class(py).import(py, "sdf_toolkit.core.enums", T::NAME)?;
+        T::iter()
+            .map(|variant| Ok((variant, class.call1((variant.as_ref(),))?.unbind())))
+            .collect::<PyResult<Vec<_>>>()
+    })?;
+    let (_, member) = members
+        .iter()
+        .find(|(variant, _)| *variant == value)
+        .expect("the member table holds every variant");
+    Ok(member.bind(py).clone())
 }
 
 pub struct Member<T>(pub T);

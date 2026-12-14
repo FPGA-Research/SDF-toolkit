@@ -584,6 +584,7 @@ dependencies = [
  "bigdecimal",
  "pyo3",
  "sdf",
+ "strum",
 ]
 
 [[package]]

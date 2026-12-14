@@ -1,8 +1,9 @@
 """SDF parser front end over the Rust ``sdf`` crate.
 
-The Rust parser runs with the GIL released, then the binding converts its
-model to {class}`SDFFile` dataclasses.  The cyclic collector stays off for the
-conversion, which allocates one Python object per model node.
+The Rust parser runs with the GIL released, then the binding wraps each
+entry of its model in the pyclass of its kind inside an {class}`SDFFile`.  The
+cyclic collector stays off for the wrap, which allocates one Python object
+per entry and a dict and list per cell instance.
 """
 
 import gc

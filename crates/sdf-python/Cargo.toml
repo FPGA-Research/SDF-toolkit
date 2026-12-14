@@ -15,3 +15,4 @@ crate-type = ["cdylib"]
 bigdecimal = { workspace = true }
 pyo3 = { workspace = true, features = ["num-bigint"] }
 sdf = { workspace = true }
+strum = { workspace = true }
