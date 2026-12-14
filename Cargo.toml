@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/sdf"]
+members = ["crates/sdf", "crates/sdf-python"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,8 @@ indexmap = "2.15"
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
 rstest = "0.29"
+pyo3 = { version = "0.30", features = ["abi3-py312"] }
+sdf = { path = "crates/sdf" }
 
 [profile.release]
 debug = "line-tables-only"

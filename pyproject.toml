@@ -32,21 +32,25 @@ Homepage = "https://github.com/KelvinChung2000/sdf-toolkit"
 docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]
 
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
 
-[tool.hatch.version]
-source = "vcs"
+[tool.maturin]
+manifest-path = "crates/sdf-python/Cargo.toml"
+python-source = "src"
+module-name = "sdf_toolkit._native"
+features = ["pyo3/extension-module"]
+include = [{ path = "tests/**/*", format = "sdist" }, { path = "CHANGELOG.md", format = "sdist" }, { path = "AUTHORS", format = "sdist" }]
 
-[tool.hatch.version.raw-options]
-version_scheme = "post-release"
-local_scheme = "no-local-version"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/sdf_toolkit"]
-
-[tool.hatch.build.targets.sdist]
-include = ["src", "tests", "README.md", "CHANGELOG.md", "LICENSE", "AUTHORS"]
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+    { file = "crates/**/*.lalrpop" },
+]
 
 [dependency-groups]
 dev = ["pytest", "pytest-cov", "ruff", "pre-commit", "ty>=0.0.18"]

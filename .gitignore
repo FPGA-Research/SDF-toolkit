@@ -51,3 +51,4 @@ docs/_build/
 
 # Rust build output
 /target
+/src/sdf_toolkit/*.so
