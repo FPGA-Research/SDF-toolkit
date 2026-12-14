@@ -68,6 +68,8 @@ from sdf_toolkit.core.values import (
 
 Entry = DelayEntry | PulseEntry | TimingCheck | TimingEnvEntry | Label
 
+DEFAULT_DIVIDER = SDFHeader().effective_divider
+
 
 # Cell type -> instance -> entries in file order.
 CellsDict = dict[str, dict[str, list[Entry]]]
