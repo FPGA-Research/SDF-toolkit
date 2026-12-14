@@ -1,7 +1,6 @@
 """Timescale-aware delay normalization for SDF files."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from decimal import Decimal
 
 from sdf_toolkit.core.checks import (
@@ -92,7 +91,7 @@ def normalize_delays(sdf: SDFFile, target: Timescale) -> SDFFile:
         return value * source_fs / target_fs
 
     return SDFFile(
-        header=replace(sdf.header, timescale=target),
+        header=sdf.header.replace(timescale=target),
         cells={
             cell_type: {
                 instance: [_scaled(entry, rescale) for entry in entries]
@@ -111,10 +110,8 @@ def _scaled(entry: Entry, rescale: Callable[[Decimal], Decimal]) -> Entry:
                 delay=entry.delay.map(rescale),
                 retain=tuple(r.map(rescale) for r in entry.retain),
             )
-        case Port() | Interconnect() | Device() | NetDelay():
+        case Port() | Interconnect() | Device() | NetDelay() | Label():
             return entry.replace(delay=entry.delay.map(rescale))
-        case Label():
-            return replace(entry, delay=entry.delay.map(rescale))
         case PathPulse():
             return entry.replace(
                 reject=entry.reject.map(rescale),

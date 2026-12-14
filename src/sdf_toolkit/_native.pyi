@@ -1,17 +1,18 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
-from typing import ClassVar, Final, final
+from typing import Any, ClassVar, Final, final
 
 from sdf_toolkit.core.enums import (
     Corner,
     DelayMode,
+    Divider,
     EdgeSelect,
     EdgeType,
     EntryType,
+    HeaderField,
     TimeUnit,
     Transition,
 )
-from sdf_toolkit.core.sdffile import SDFFile
 from sdf_toolkit.core.values import Number
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "Hold",
     "Interconnect",
     "Iopath",
+    "Label",
     "NetDelay",
     "NoChange",
     "PathConstraint",
@@ -42,6 +44,8 @@ __all__ = [
     "Recrem",
     "Removal",
     "Retain",
+    "SDFFile",
+    "SDFHeader",
     "Setup",
     "SetupHold",
     "Skew",
@@ -95,11 +99,66 @@ type _Model = (
     | Slack
     | WaveformEdge
     | Waveform
+    | Label
+    | SDFHeader
 )
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
 def parse_sdf(text: str, *, standard: str | None, loose_cond: bool) -> SDFFile: ...
 def field_values(model: _Model) -> dict[str, object]: ...
+
+type _Entry = (
+    Iopath
+    | Port
+    | Interconnect
+    | Device
+    | NetDelay
+    | PathPulse
+    | PathPulsePercent
+    | Setup
+    | Hold
+    | Recovery
+    | Removal
+    | SetupHold
+    | Recrem
+    | Skew
+    | BidirectSkew
+    | NoChange
+    | Width
+    | Period
+    | PathConstraint
+    | SumConstraint
+    | DiffConstraint
+    | PeriodConstraint
+    | SkewConstraint
+    | Arrival
+    | Departure
+    | Slack
+    | Waveform
+    | Label
+)
+
+@final
+class SDFFile:
+    __match_args__: Final = ("header", "cells")
+    header: SDFHeader
+    cells: dict[str, dict[str, list[_Entry]]]
+    def __new__(
+        cls,
+        header: SDFHeader = ...,
+        cells: dict[str, dict[str, list[_Entry]]] = ...,
+    ) -> SDFFile: ...
+    def replace(
+        self,
+        *,
+        header: SDFHeader = ...,
+        cells: dict[str, dict[str, list[_Entry]]] = ...,
+    ) -> SDFFile: ...
+    def to_dict(self) -> dict[str, Any]: ...
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SDFFile: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
 class Timescale:
@@ -1347,6 +1406,116 @@ class Waveform:
         period: Number = ...,
         edges: Sequence[WaveformEdge] = ...,
     ) -> Waveform: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class Label:
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    def __new__(
+        cls,
+        *,
+        name: str,
+        mode: DelayMode,
+        delay: DelayValues,
+    ) -> Label: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def mode(self) -> DelayMode: ...
+    @property
+    def delay(self) -> DelayValues: ...
+    @property
+    def key(self) -> ArcKey: ...
+    def replace(
+        self,
+        *,
+        name: str = ...,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+    ) -> Label: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+
+@final
+class SDFHeader:
+    __match_args__: Final = (
+        "sdfversion",
+        "design",
+        "vendor",
+        "program",
+        "version",
+        "divider",
+        "date",
+        "voltage",
+        "process",
+        "temperature",
+        "timescale",
+    )
+    def __new__(
+        cls,
+        sdfversion: str | None = None,
+        design: str | None = None,
+        vendor: str | None = None,
+        program: str | None = None,
+        version: str | None = None,
+        divider: Divider | None = None,
+        date: str | None = None,
+        voltage: str | None = None,
+        process: str | None = None,
+        temperature: str | None = None,
+        timescale: Timescale | None = None,
+    ) -> SDFHeader: ...
+    @property
+    def sdfversion(self) -> str | None: ...
+    @property
+    def design(self) -> str | None: ...
+    @property
+    def vendor(self) -> str | None: ...
+    @property
+    def program(self) -> str | None: ...
+    @property
+    def version(self) -> str | None: ...
+    @property
+    def divider(self) -> Divider | None: ...
+    @property
+    def date(self) -> str | None: ...
+    @property
+    def voltage(self) -> str | None: ...
+    @property
+    def process(self) -> str | None: ...
+    @property
+    def temperature(self) -> str | None: ...
+    @property
+    def timescale(self) -> Timescale | None: ...
+    @property
+    def effective_timescale(self) -> Timescale: ...
+    @property
+    def effective_divider(self) -> Divider: ...
+    def merged(self, later: SDFHeader) -> SDFHeader: ...
+    def to_dict(self) -> dict[HeaderField, str]: ...
+    @classmethod
+    def from_dict(
+        cls, data: Mapping[HeaderField, str] | Mapping[str, str]
+    ) -> SDFHeader: ...
+    def replace(
+        self,
+        *,
+        sdfversion: str | None = ...,
+        design: str | None = ...,
+        vendor: str | None = ...,
+        program: str | None = ...,
+        version: str | None = ...,
+        divider: Divider | None = ...,
+        date: str | None = ...,
+        voltage: str | None = ...,
+        process: str | None = ...,
+        temperature: str | None = ...,
+        timescale: Timescale | None = ...,
+    ) -> SDFHeader: ...
     def __eq__(self, other: object, /) -> bool: ...
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...

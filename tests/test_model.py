@@ -45,6 +45,7 @@ from sdf_toolkit.core.enums import (
 )
 from sdf_toolkit.core.sdffile import (
     Entry,
+    Label,
     SDFFile,
     SDFHeader,
     entry_from_dict,
@@ -306,6 +307,7 @@ _MODEL_OBJECTS = [
     _ARC_KEY,
     ConstraintPath(start="a", end="b"),
     WaveformEdge(EdgeType.NEGEDGE, (Decimal("4.5"), 5)),
+    SDFHeader(design="d", divider=Divider.SLASH, timescale=Timescale(10, TimeUnit.PS)),
 ]
 
 
@@ -530,6 +532,7 @@ _ENTRIES: list[Entry] = [
     NoChange(control=_POS_CLK, data=_DATA_EN, setup=_v(1), hold=_v(2)),
     Period(port=_POS_CLK, limit=_v(4)),
     PathConstraint(ports=("a.Y", "b.A"), rise=_v(1), fall=_v(2)),
+    Label(name="tpd", mode=DelayMode.INCREMENT, delay=_delay(2)),
     SumConstraint(paths=(_PATH_AB, _PATH_AB), rise=_v(-1)),
     DiffConstraint(paths=(_PATH_AB, _PATH_AB), rise=_v(1), fall=_v(2)),
     PeriodConstraint(port="clk", limit=_v(1), exception=("u1", "")),
@@ -689,6 +692,33 @@ class TestEntries:
 
 
 class TestSDFFile:
+    def test_cells_is_the_dict_callers_change_in_place(self):
+        sdf = SDFFile()
+        sdf.cells.setdefault("INV", {})["u1"] = [_ENTRIES[2]]
+        assert sdf.cells is sdf.cells
+        assert sdf == SDFFile(cells={"INV": {"u1": [_ENTRIES[2]]}})
+
+    @pytest.mark.parametrize(
+        "derive",
+        [copy.copy, lambda f: f.replace(header=SDFHeader(design="d"))],
+        ids=["copy", "replace"],
+    )
+    def test_shallow_copies_share_cells(self, derive):
+        sdf = SDFFile(cells={"INV": {}})
+        assert derive(sdf).cells is sdf.cells
+
+    def test_deep_copies_equal_the_original(self):
+        sdf = SDFFile(
+            header=SDFHeader(design="d"), cells={"INV": {"u1": list(_ENTRIES)}}
+        )
+        for restored in (copy.deepcopy(sdf), pickle.loads(pickle.dumps(sdf))):
+            assert restored == sdf
+            assert restored.cells is not sdf.cells
+
+    def test_is_unhashable(self):
+        with pytest.raises(TypeError, match="unhashable"):
+            hash(SDFFile())
+
     def test_to_dict_from_dict_round_trip(self):
         sdf = SDFFile(
             header=SDFHeader(sdfversion="3.0", timescale=Timescale.parse("1ps")),

@@ -3,7 +3,7 @@ use crate::enums::Divider;
 use crate::values::Timescale;
 use indexmap::IndexMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Header {
     pub sdfversion: Option<String>,
     pub design: Option<String>,

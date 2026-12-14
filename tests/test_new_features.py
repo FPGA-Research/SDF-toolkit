@@ -1,4 +1,3 @@
-from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -154,7 +153,7 @@ class TestNormalize:
         assert sdf.header.timescale == Timescale.parse("1ns")
 
     def test_missing_timescale_uses_1ns_default(self):
-        sdf = replace(_one_cell(_iopath(edge=None, delay=2.0)), header=SDFHeader())
+        sdf = _one_cell(_iopath(edge=None, delay=2.0)).replace(header=SDFHeader())
         result = normalize_delays(sdf, Timescale.parse("1ps"))
         assert _first_delay(result).rvalues[0].max == pytest.approx(2000.0)
 
@@ -180,8 +179,7 @@ class TestNormalize:
     )
     def test_rescale_uses_exact_ratio(self, value, source, target, expected):
         setup = _setup(data=TimingPortSpec("D"), limit=value)
-        sdf = replace(
-            _one_cell(_iopath(edge=None, delay=value), setup),
+        sdf = _one_cell(_iopath(edge=None, delay=value), setup).replace(
             header=SDFHeader(timescale=Timescale.parse(source)),
         )
         result = normalize_delays(sdf, Timescale.parse(target))
@@ -372,15 +370,12 @@ class TestValidate:
             assert "min <= typ <= max" in issue.message
 
     def test_errors_sort_before_warnings(self):
-        sdf = replace(
-            _one_cell(
-                _setup(data=TimingPortSpec("D"), limit=1.0),
-                _setup(data=TimingPortSpec("E"), limit=1.0).replace(
-                    limit=Values(min=2.0, max=1.0),
-                ),
+        sdf = _one_cell(
+            _setup(data=TimingPortSpec("D"), limit=1.0),
+            _setup(data=TimingPortSpec("E"), limit=1.0).replace(
+                limit=Values(min=2.0, max=1.0),
             ),
-            header=SDFHeader(),
-        )
+        ).replace(header=SDFHeader())
         assert [i.severity for i in validate(sdf)] == [
             IssueSeverity.ERROR,
             IssueSeverity.WARNING,
@@ -571,8 +566,7 @@ class TestDiff:
         self, timescale_a, timescale_b, raises
     ):
         a, b = (
-            replace(
-                _one_cell(_iopath(edge=None, delay=1.0)),
+            _one_cell(_iopath(edge=None, delay=1.0)).replace(
                 header=SDFHeader(timescale=None if ts is None else Timescale.parse(ts)),
             )
             for ts in (timescale_a, timescale_b)
@@ -678,8 +672,7 @@ class TestDiff:
     )
     def test_normalize_keeps_original_timescale_in_header_diffs(self, a, b, expected):
         sdf_a, sdf_b = (
-            replace(
-                _one_cell(_iopath(edge=None, delay=delay)),
+            _one_cell(_iopath(edge=None, delay=delay)).replace(
                 header=SDFHeader(timescale=Timescale.parse(ts)),
             )
             for ts, delay in (a, b)
@@ -781,8 +774,8 @@ class TestMerge:
     )
     def test_divider_mismatch_raises(self, divider_a, divider_b, ok):
         files = [
-            replace(_one_cell(), header=SDFHeader(divider=divider_a)),
-            replace(_one_cell(), header=SDFHeader(divider=divider_b)),
+            _one_cell().replace(header=SDFHeader(divider=divider_a)),
+            _one_cell().replace(header=SDFHeader(divider=divider_b)),
         ]
         if ok:
             merged = merge(files)
@@ -797,8 +790,8 @@ class TestMerge:
     )
     def test_design_mismatch_raises(self, design_a, design_b, expected):
         files = [
-            replace(_one_cell(), header=SDFHeader(design=design_a)),
-            replace(_one_cell(), header=SDFHeader(design=design_b)),
+            _one_cell().replace(header=SDFHeader(design=design_a)),
+            _one_cell().replace(header=SDFHeader(design=design_b)),
         ]
         if expected is None:
             with pytest.raises(ValueError, match="DESIGN"):
@@ -812,8 +805,7 @@ class TestMerge:
     )
     def test_timescales_compare_by_value(self, timescale_a, timescale_b):
         files = [
-            replace(
-                _one_cell(),
+            _one_cell().replace(
                 header=SDFHeader(timescale=None if ts is None else Timescale.parse(ts)),
             )
             for ts in (timescale_a, timescale_b)

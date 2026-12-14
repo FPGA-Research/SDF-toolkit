@@ -8,6 +8,7 @@ mod delays;
 mod enums;
 mod errors;
 mod from_python;
+mod sdffile;
 mod timingenv;
 mod to_python;
 mod values;
@@ -93,7 +94,9 @@ macro_rules! model_classes {
             timingenv::PyDeparture,
             timingenv::PySlack,
             timingenv::PyWaveformEdge,
-            timingenv::PyWaveform
+            timingenv::PyWaveform,
+            sdffile::PyLabel,
+            sdffile::PyHeader
         )
     };
 }
@@ -125,6 +128,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<values::PyPulseLimits>()?;
     module.add_class::<values::PyDelayValues>()?;
     module.add_function(wrap_pyfunction!(field_values, module)?)?;
+    module.add_class::<sdffile::PySDFFile>()?;
     macro_rules! add_classes {
         ($($class:ty),*) => {
             $(module.add_class::<$class>()?;)*

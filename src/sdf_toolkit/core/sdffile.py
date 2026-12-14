@@ -7,9 +7,11 @@ dispatch over every member of {data}`Entry`, LABEL included.
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
+from sdf_toolkit._native import Label as Label
+from sdf_toolkit._native import SDFFile as SDFFile
+from sdf_toolkit._native import SDFHeader as SDFHeader
 from sdf_toolkit._native import field_values
 from sdf_toolkit.core.checks import (
     BidirectSkew,
@@ -42,7 +44,7 @@ from sdf_toolkit.core.delays import (
     Retain,
     TimingPortSpec,
 )
-from sdf_toolkit.core.enums import DelayMode, Divider, EdgeType, EntryType, HeaderField
+from sdf_toolkit.core.enums import DelayMode, EdgeType, EntryType
 from sdf_toolkit.core.timingenv import (
     Arrival,
     ConstraintPath,
@@ -58,37 +60,11 @@ from sdf_toolkit.core.timingenv import (
     WaveformEdge,
 )
 from sdf_toolkit.core.values import (
-    DEFAULT_TIMESCALE,
     DelayValues,
     Number,
     PulseLimits,
-    Timescale,
     Values,
 )
-
-DEFAULT_DIVIDER = Divider.DOT
-
-
-@dataclass(frozen=True, kw_only=True)
-class Label:
-    """A ``LABEL`` value: the delay a model variable such as a specparam takes.
-
-    *name* is the identifier of the variable, not a port.
-    """
-
-    name: str
-    mode: DelayMode
-    delay: DelayValues
-
-    type: ClassVar[EntryType] = EntryType.LABEL
-
-    @property
-    def key(self) -> ArcKey:
-        """Identity of the label: its variable and mode."""
-        return ArcKey(
-            type=self.type, pins=(), cond=None, mode=self.mode, name=self.name
-        )
-
 
 Entry = DelayEntry | PulseEntry | TimingCheck | TimingEnvEntry | Label
 
@@ -172,152 +148,13 @@ def labelled_values(entry: Entry) -> list[tuple[str, Values]]:
             return []
 
 
-@dataclass(frozen=True)
-class SDFHeader:
-    """SDF header fields as the file writes them; None marks an absent field."""
-
-    sdfversion: str | None = None
-    design: str | None = None
-    vendor: str | None = None
-    program: str | None = None
-    version: str | None = None
-    divider: Divider | None = None
-    date: str | None = None
-    voltage: str | None = None
-    process: str | None = None
-    temperature: str | None = None
-    timescale: Timescale | None = None
-
-    @property
-    def effective_timescale(self) -> Timescale:
-        """The timescale in force: the file's, else the 1 ns IEEE 1497 default."""
-        return self.timescale if self.timescale is not None else DEFAULT_TIMESCALE
-
-    @property
-    def effective_divider(self) -> Divider:
-        """The divider in force: the file's, else the ``.`` IEEE 1497 default."""
-        return self.divider if self.divider is not None else DEFAULT_DIVIDER
-
-    def merged(self, later: "SDFHeader") -> "SDFHeader":
-        """Return this header with every field *later* sets taking its place."""
-        return SDFHeader(
-            sdfversion=_later(self.sdfversion, later.sdfversion),
-            design=_later(self.design, later.design),
-            vendor=_later(self.vendor, later.vendor),
-            program=_later(self.program, later.program),
-            version=_later(self.version, later.version),
-            divider=_later(self.divider, later.divider),
-            date=_later(self.date, later.date),
-            voltage=_later(self.voltage, later.voltage),
-            process=_later(self.process, later.process),
-            temperature=_later(self.temperature, later.temperature),
-            timescale=_later(self.timescale, later.timescale),
-        )
-
-    def to_dict(self) -> dict[HeaderField, str]:
-        """Return the fields the file sets, written as in SDF."""
-        written: dict[HeaderField, str | None] = {
-            HeaderField.SDFVERSION: self.sdfversion,
-            HeaderField.DESIGN: self.design,
-            HeaderField.VENDOR: self.vendor,
-            HeaderField.PROGRAM: self.program,
-            HeaderField.VERSION: self.version,
-            HeaderField.DIVIDER: None if self.divider is None else str(self.divider),
-            HeaderField.DATE: self.date,
-            HeaderField.VOLTAGE: self.voltage,
-            HeaderField.PROCESS: self.process,
-            HeaderField.TEMPERATURE: self.temperature,
-            HeaderField.TIMESCALE: (
-                None if self.timescale is None else str(self.timescale)
-            ),
-        }
-        return {k: v for k, v in written.items() if v is not None}
-
-    @classmethod
-    def from_dict(
-        cls, data: Mapping[HeaderField, str] | Mapping[str, str]
-    ) -> "SDFHeader":
-        """Rebuild a header from {meth}`to_dict` output.
-
-        Raises
-        ------
-        ValueError
-            If a key is not a header field, or the divider or timescale is
-            not valid SDF.
-        """
-        fields = {HeaderField(k): v for k, v in data.items()}
-        divider = fields.pop(HeaderField.DIVIDER, None)
-        timescale = fields.pop(HeaderField.TIMESCALE, None)
-        return cls(
-            sdfversion=fields.get(HeaderField.SDFVERSION),
-            design=fields.get(HeaderField.DESIGN),
-            vendor=fields.get(HeaderField.VENDOR),
-            program=fields.get(HeaderField.PROGRAM),
-            version=fields.get(HeaderField.VERSION),
-            divider=None if divider is None else Divider(divider),
-            date=fields.get(HeaderField.DATE),
-            voltage=fields.get(HeaderField.VOLTAGE),
-            process=fields.get(HeaderField.PROCESS),
-            temperature=fields.get(HeaderField.TEMPERATURE),
-            timescale=None if timescale is None else Timescale.parse(timescale),
-        )
-
-
-def _later[T](earlier: T | None, later: T | None) -> T | None:
-    """Return *later* when it is set, else *earlier*."""
-    return later if later is not None else earlier
-
-
-@dataclass
-class SDFFile:
-    """Top-level SDF file: header and the entries of every cell instance."""
-
-    header: SDFHeader = field(default_factory=SDFHeader)
-    cells: CellsDict = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        """Return the file as JSON-ready nested dictionaries and lists."""
-        return {
-            "header": {str(k): v for k, v in self.header.to_dict().items()},
-            "cells": {
-                cell_type: {
-                    instance: [entry_to_dict(entry) for entry in entries]
-                    for instance, entries in instances.items()
-                }
-                for cell_type, instances in self.cells.items()
-            },
-        }
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "SDFFile":
-        """Rebuild a file from {meth}`to_dict` output.
-
-        Raises
-        ------
-        ValueError
-            If any part of *data* does not describe a valid entry or header.
-        """
-        return cls(
-            header=SDFHeader.from_dict(data["header"]),
-            cells={
-                cell_type: {
-                    instance: [entry_from_dict(e) for e in entries]
-                    for instance, entries in instances.items()
-                }
-                for cell_type, instances in data["cells"].items()
-            },
-        )
-
-
 def entry_to_dict(entry: Entry) -> dict[str, Any]:
     """Return *entry* as a JSON-ready dictionary tagged with its ``type``.
 
     A ``CONDELSE`` becomes an empty mapping, so it stays distinct from an
     absent condition, which becomes None.
     """
-    if isinstance(entry, DelayEntry | PulseEntry | TimingCheck | TimingEnvEntry):
-        return {"type": str(entry.type), **_plain_fields(field_values(entry).items())}
-    return {"type": str(entry.type), **asdict(entry, dict_factory=_plain_fields)}
+    return {"type": str(entry.type), **_plain_fields(field_values(entry).items())}
 
 
 def _plain(value: object) -> object:
