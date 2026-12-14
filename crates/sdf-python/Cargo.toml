@@ -12,5 +12,6 @@ name = "_native"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { workspace = true }
+bigdecimal = { workspace = true }
+pyo3 = { workspace = true, features = ["num-bigint"] }
 sdf = { workspace = true }

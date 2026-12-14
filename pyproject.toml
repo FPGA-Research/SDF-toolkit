@@ -52,12 +52,22 @@ cache-keys = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "ruff", "pre-commit", "ty>=0.0.18"]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "pre-commit",
+    "ty>=0.0.18",
+    "mypy>=2.4.1",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
 python_files = ["test_*.py"]
 addopts = ["--doctest-modules"]
+
+[tool.mypy]
+mypy_path = "src"
 
 [tool.ty.environment]
 python-version = "3.12"

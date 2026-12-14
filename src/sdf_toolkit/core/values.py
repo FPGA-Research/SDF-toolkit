@@ -15,11 +15,11 @@ corner instead of reading a field whose meaning depends on the rvalue count.
 """
 
 import operator
-import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
+from sdf_toolkit._native import Timescale
 from sdf_toolkit.core.enums import Corner, EdgeSelect, TimeUnit, Transition
 from sdf_toolkit.errors import SDFToolkitError
 
@@ -34,22 +34,6 @@ class MissingDelayError(SDFToolkitError, ValueError):
 
 class UnalignableDelayError(SDFModelError):
     """Two delays share no rvalue form, since only one gives the X transitions."""
-
-
-_FS_PER_UNIT: dict[TimeUnit, int] = {
-    TimeUnit.S: 10**15,
-    TimeUnit.MS: 10**12,
-    TimeUnit.US: 10**9,
-    TimeUnit.NS: 10**6,
-    TimeUnit.PS: 10**3,
-    TimeUnit.FS: 1,
-}
-
-
-_TIMESCALE_VALUES = (1, 10, 100)
-
-
-_TIMESCALE_RE = re.compile(r"([0-9]+(?:\.[0-9]*)?) *([a-z]+)")
 
 
 Number = Decimal | int | float
@@ -152,70 +136,6 @@ def format_whole(value: Decimal) -> str:
     if value.is_finite() and value == value.to_integral_value():
         return str(int(value))
     return format_number(value)
-
-
-@dataclass(frozen=True, slots=True)
-class Timescale:
-    """An SDF ``TIMESCALE``: one of 1, 10 or 100 of a time unit.
-
-    *value* is stored as an ``int``; a whole float or Decimal such as the
-    ``1.0`` of ``1.0ns`` is taken as that integer.
-
-    Raises
-    ------
-    SDFModelError
-        If *value* is not 1, 10 or 100, which IEEE 1497 requires.
-    """
-
-    value: int
-    unit: TimeUnit
-
-    def __post_init__(self) -> None:
-        """Reject a value the standard does not allow."""
-        if isinstance(self.value, bool) or self.value not in _TIMESCALE_VALUES:
-            msg = (
-                f"Invalid SDF timescale value {self.value}; "
-                f"use one of {_TIMESCALE_VALUES}"
-            )
-            raise SDFModelError(msg)
-        object.__setattr__(self, "value", int(self.value))
-
-    @classmethod
-    def parse(cls, text: str) -> "Timescale":
-        """Parse a timescale written as in an SDF file, such as ``1ns`` or ``10 ps``.
-
-        Raises
-        ------
-        SDFModelError
-            If the whole of *text* is not a number followed by a time unit.
-
-        Examples
-        --------
-        >>> Timescale.parse("10 ps")
-        Timescale(value=10, unit=<TimeUnit.PS: 'ps'>)
-        >>> Timescale.parse("1nsGARBAGE")
-        Traceback (most recent call last):
-        ...
-        sdf_toolkit.core.values.SDFModelError: Invalid SDF timescale '1nsGARBAGE'
-        """
-        match = _TIMESCALE_RE.fullmatch(text.strip())
-        if match is None or match.group(2) not in TimeUnit:
-            msg = f"Invalid SDF timescale {text!r}"
-            raise SDFModelError(msg)
-        number = Decimal(match.group(1))
-        if number != number.to_integral_value():
-            msg = f"Invalid SDF timescale value {match.group(1)}; use one of 1, 10, 100"
-            raise SDFModelError(msg)
-        return cls(value=int(number), unit=TimeUnit(match.group(2)))
-
-    @property
-    def femtoseconds(self) -> int:
-        """Length of one timescale step in femtoseconds."""
-        return self.value * _FS_PER_UNIT[self.unit]
-
-    def __str__(self) -> str:
-        """Write the timescale as SDF does, for example ``1ns``."""
-        return f"{self.value}{self.unit}"
 
 
 DEFAULT_TIMESCALE = Timescale(value=1, unit=TimeUnit.NS)

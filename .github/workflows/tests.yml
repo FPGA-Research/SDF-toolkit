@@ -39,6 +39,8 @@ jobs:
         run: uv run ruff format --check .
       - name: Type check
         run: uv run ty check
+      - name: Check the extension stub against the runtime
+        run: uv run python -m mypy.stubtest --mypy-config-file pyproject.toml sdf_toolkit._native
 
   test:
     runs-on: ubuntu-latest

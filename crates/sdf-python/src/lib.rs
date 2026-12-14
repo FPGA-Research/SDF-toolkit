@@ -1,7 +1,10 @@
 mod classes;
+mod decimal;
+mod enums;
 mod errors;
 mod from_python;
 mod to_python;
+mod values;
 
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -49,5 +52,6 @@ fn emit_sdf(py: Python<'_>, timings: &Bound<'_, PyAny>, uppercase_celltype: bool
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(parse_sdf, module)?)?;
     module.add_function(wrap_pyfunction!(emit_sdf, module)?)?;
+    module.add_class::<values::PyTimescale>()?;
     Ok(())
 }

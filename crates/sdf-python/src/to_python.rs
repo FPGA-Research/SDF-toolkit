@@ -1,4 +1,5 @@
 use crate::classes::Classes;
+use crate::values::PyTimescale;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use sdf::number::decimal_str;
@@ -397,14 +398,7 @@ impl<'py> ToPython<'py> {
     }
 
     fn timescale(&self, timescale: Timescale) -> PyResult<Bound<'py, PyAny>> {
-        let fields = vec![
-            ("value", timescale.value.get().into_pyobject(self.py)?.into_any()),
-            (
-                "unit",
-                self.enum_member(&self.classes.time_unit, timescale.unit.as_ref())?,
-            ),
-        ];
-        self.call(&self.classes.timescale, fields)
+        Bound::new(self.py, PyTimescale(timescale)).map(Bound::into_any)
     }
 
     fn header(&self, header: &Header) -> PyResult<Bound<'py, PyAny>> {

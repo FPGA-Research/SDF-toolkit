@@ -1,5 +1,6 @@
 use crate::classes::Classes;
 use crate::errors::model_error;
+use crate::values::PyTimescale;
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -9,7 +10,7 @@ use sdf::{
     EdgeEnvKind, EdgeType, Entry, Header, Interconnect, Iopath, Label, LimitCheck, LimitCheckKind, NetDelay, NoChange,
     Number, OnePortCheck, OnePortKind, PathConstraint, PathPulse, PathSetConstraint, PathSetKind, PeriodConstraint,
     PortDelay, PortSpec, PulseKind, PulseLimits, Retain, SdfFile, Skew, SkewConstraint, Slack, Timescale,
-    TimescaleValue, TimingPortSpec, Values, Waveform, WaveformEdge,
+    TimingPortSpec, Values, Waveform, WaveformEdge,
 };
 use std::str::FromStr;
 
@@ -454,11 +455,7 @@ impl<'py> FromPython<'py> {
     }
 
     fn timescale(&self, timescale: &Bound<'py, PyAny>) -> PyResult<Timescale> {
-        let value: i64 = self.field(timescale, "value")?.extract()?;
-        Ok(Timescale {
-            value: TimescaleValue::from_integer(value).map_err(model_error)?,
-            unit: parse_enum(&self.field(timescale, "unit")?)?,
-        })
+        Ok(timescale.cast::<PyTimescale>()?.get().0)
     }
 
     fn header(&self, header: &Bound<'py, PyAny>) -> PyResult<Header> {
