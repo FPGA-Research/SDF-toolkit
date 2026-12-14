@@ -1,6 +1,7 @@
 use crate::enums::{Corner, TimeUnit};
 use crate::error::ModelError;
 use crate::number::{Number, format_whole};
+use crate::repr::python_repr;
 use std::fmt;
 use std::str::FromStr;
 
@@ -49,7 +50,7 @@ impl FromStr for Timescale {
     type Err = ModelError;
 
     fn from_str(text: &str) -> Result<Self, ModelError> {
-        let invalid = || ModelError(format!("Invalid SDF timescale '{text}'"));
+        let invalid = || ModelError(format!("Invalid SDF timescale {}", python_repr(text)));
         let trimmed = text.trim();
         let number_end = trimmed
             .find(|c: char| !(c.is_ascii_digit() || c == '.'))
@@ -242,6 +243,7 @@ mod tests {
     #[rstest]
     #[case("1nsGARBAGE", "Invalid SDF timescale '1nsGARBAGE'")]
     #[case("ns", "Invalid SDF timescale 'ns'")]
+    #[case("1n\\'s", "Invalid SDF timescale \"1n\\\\'s\"")]
     #[case("1.5ns", "Invalid SDF timescale value 1.5; use one of 1, 10, 100")]
     #[case("5ns", "Invalid SDF timescale value 5; use one of (1, 10, 100)")]
     fn timescale_rejects_bad_text(#[case] text: &str, #[case] message: &str) {

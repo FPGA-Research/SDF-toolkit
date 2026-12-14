@@ -8,6 +8,8 @@ pub mod number;
 pub mod values;
 pub mod writer;
 
+mod repr;
+
 pub use builder::{CellBuilder, SdfBuilder};
 pub use entries::*;
 pub use enums::*;
