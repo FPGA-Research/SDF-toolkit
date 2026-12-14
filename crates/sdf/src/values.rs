@@ -64,7 +64,7 @@ impl FromStr for Timescale {
             return Err(invalid());
         }
         let unit = TimeUnit::from_str(unit_text).map_err(|_| invalid())?;
-        let decimal = Number::from_str(number).map_err(|_| invalid())?;
+        let decimal = bigdecimal::BigDecimal::from_str(number).map_err(|_| invalid())?;
         if !decimal.is_integer() {
             return Err(ModelError(format!(
                 "Invalid SDF timescale value {number}; use one of 1, 10, 100"
@@ -124,11 +124,7 @@ impl Values {
 pub fn require_non_negative(owner: &dyn fmt::Display, field: &str, values: Option<&Values>) -> Result<(), ModelError> {
     let Some(values) = values else { return Ok(()) };
     let corners = values.corners();
-    if corners
-        .iter()
-        .flatten()
-        .all(|v| v.sign() != bigdecimal::num_bigint::Sign::Minus)
-    {
+    if corners.iter().flatten().all(|v| !v.is_negative()) {
         return Ok(());
     }
     let triple = corners.map(|v| v.map(format_whole).unwrap_or_default()).join(":");
