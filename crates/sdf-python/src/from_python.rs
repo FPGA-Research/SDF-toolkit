@@ -1,16 +1,16 @@
 use crate::classes::Classes;
 use crate::errors::model_error;
-use crate::values::PyTimescale;
+use crate::values::{PyDelayValues, PyTimescale, PyValues};
 use pyo3::exceptions::PyTypeError;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
 use sdf::{
-    Cells, Cond, CondPairCheck, CondPairKind, ConstraintPath, DelayCond, DelayValues, Delval, Device, EdgeEnv,
-    EdgeEnvKind, EdgeType, Entry, Header, Interconnect, Iopath, Label, LimitCheck, LimitCheckKind, NetDelay, NoChange,
-    Number, OnePortCheck, OnePortKind, PathConstraint, PathPulse, PathSetConstraint, PathSetKind, PeriodConstraint,
-    PortDelay, PortSpec, PulseKind, PulseLimits, Retain, SdfFile, Skew, SkewConstraint, Slack, Timescale,
-    TimingPortSpec, Values, Waveform, WaveformEdge,
+    Cells, Cond, CondPairCheck, CondPairKind, ConstraintPath, DelayCond, DelayValues, Device, EdgeEnv, EdgeEnvKind,
+    EdgeType, Entry, Header, Interconnect, Iopath, Label, LimitCheck, LimitCheckKind, NetDelay, NoChange, Number,
+    OnePortCheck, OnePortKind, PathConstraint, PathPulse, PathSetConstraint, PathSetKind, PeriodConstraint, PortDelay,
+    PortSpec, PulseKind, Retain, SdfFile, Skew, SkewConstraint, Slack, Timescale, TimingPortSpec, Values, Waveform,
+    WaveformEdge,
 };
 use std::str::FromStr;
 
@@ -56,12 +56,7 @@ impl<'py> FromPython<'py> {
     }
 
     fn values(&self, values: &Bound<'py, PyAny>) -> PyResult<Values> {
-        let py = values.py();
-        Ok(Values {
-            min: optional(attr(values, intern!(py, "min"))?, decimal)?,
-            typ: optional(attr(values, intern!(py, "typ"))?, decimal)?,
-            max: optional(attr(values, intern!(py, "max"))?, decimal)?,
-        })
+        Ok(values.cast::<PyValues>()?.get().0.clone())
     }
 
     fn opt_values(&self, values: Bound<'py, PyAny>) -> PyResult<Option<Values>> {
@@ -69,35 +64,7 @@ impl<'py> FromPython<'py> {
     }
 
     fn delay(&self, delay: &Bound<'py, PyAny>) -> PyResult<DelayValues> {
-        let py = delay.py();
-        let rvalues = attr(delay, intern!(py, "rvalues"))?;
-        let limits = attr(delay, intern!(py, "limits"))?;
-        let limits: Vec<Option<PulseLimits>> = if limits.is_none() {
-            vec![None; rvalues.len()?]
-        } else {
-            limits
-                .try_iter()?
-                .map(|limit| {
-                    optional(limit?, |l| {
-                        Ok(PulseLimits {
-                            reject: self.values(&attr(l, intern!(py, "reject"))?)?,
-                            error: self.opt_values(attr(l, intern!(py, "error"))?)?,
-                        })
-                    })
-                })
-                .collect::<PyResult<_>>()?
-        };
-        let delvals = rvalues
-            .try_iter()?
-            .zip(limits)
-            .map(|(value, limits)| {
-                Ok(Delval {
-                    value: self.values(&value?)?,
-                    limits,
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        DelayValues::new(delvals).map_err(model_error)
+        Ok(delay.cast::<PyDelayValues>()?.get().0.clone())
     }
 
     fn cond(&self, cond: &Bound<'py, PyAny>) -> PyResult<Cond> {

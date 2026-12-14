@@ -1,0 +1,5 @@
+sdf_toolkit._native.Values.__radd__
+sdf_toolkit._native.Values.__rsub__
+sdf_toolkit._native.DelayValues.__radd__
+sdf_toolkit._native.DelayValues.__rsub__
+sdf_toolkit._native.DelayValues.__rmul__

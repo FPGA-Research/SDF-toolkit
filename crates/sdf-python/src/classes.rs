@@ -5,9 +5,6 @@ pub struct Classes<'py> {
     pub edge_type: Bound<'py, PyAny>,
     pub delay_mode: Bound<'py, PyAny>,
     pub divider: Bound<'py, PyAny>,
-    pub values: Bound<'py, PyAny>,
-    pub pulse_limits: Bound<'py, PyAny>,
-    pub delay_values: Bound<'py, PyAny>,
     pub cond: Bound<'py, PyAny>,
     pub cond_else: Bound<'py, PyAny>,
     pub port_spec: Bound<'py, PyAny>,
@@ -51,7 +48,6 @@ impl<'py> Classes<'py> {
     pub fn load(py: Python<'py>) -> PyResult<Self> {
         let decimal = py.import("decimal")?;
         let enums = py.import("sdf_toolkit.core.enums")?;
-        let values = py.import("sdf_toolkit.core.values")?;
         let delays = py.import("sdf_toolkit.core.delays")?;
         let checks = py.import("sdf_toolkit.core.checks")?;
         let env = py.import("sdf_toolkit.core.timingenv")?;
@@ -61,9 +57,6 @@ impl<'py> Classes<'py> {
             edge_type: enums.getattr("EdgeType")?,
             delay_mode: enums.getattr("DelayMode")?,
             divider: enums.getattr("Divider")?,
-            values: values.getattr("Values")?,
-            pulse_limits: values.getattr("PulseLimits")?,
-            delay_values: values.getattr("DelayValues")?,
             cond: delays.getattr("Cond")?,
             cond_else: delays.getattr("CondElse")?,
             port_spec: delays.getattr("PortSpec")?,

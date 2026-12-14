@@ -1,11 +1,11 @@
 use crate::classes::Classes;
-use crate::values::PyTimescale;
+use crate::values::{PyDelayValues, PyTimescale, PyValues};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use sdf::number::decimal_str;
 use sdf::{
-    CondPairKind, DelayCond, DelayValues, Delval, EdgeEnvKind, Entry, Header, LimitCheckKind, Number, OnePortKind,
-    PathSetKind, PortSpec, PulseKind, PulseLimits, SdfFile, Timescale, TimingPortSpec, Values,
+    CondPairKind, DelayCond, DelayValues, EdgeEnvKind, Entry, Header, LimitCheckKind, Number, OnePortKind, PathSetKind,
+    PortSpec, PulseKind, SdfFile, Timescale, TimingPortSpec, Values,
 };
 use std::collections::HashMap;
 
@@ -71,47 +71,16 @@ impl<'py> ToPython<'py> {
         }
     }
 
-    fn values(&mut self, values: &Values) -> PyResult<Bound<'py, PyAny>> {
-        let fields = vec![
-            ("min", self.opt_decimal(values.min.as_ref())?),
-            ("typ", self.opt_decimal(values.typ.as_ref())?),
-            ("max", self.opt_decimal(values.max.as_ref())?),
-        ];
-        self.call(&self.classes.values, fields)
+    fn values(&self, values: &Values) -> PyResult<Bound<'py, PyAny>> {
+        Bound::new(self.py, PyValues(values.clone())).map(Bound::into_any)
     }
 
-    fn opt_values(&mut self, values: Option<&Values>) -> PyResult<Bound<'py, PyAny>> {
-        match values {
-            Some(values) => self.values(values),
-            None => Ok(self.none()),
-        }
+    fn opt_values(&self, values: Option<&Values>) -> PyResult<Bound<'py, PyAny>> {
+        values.map_or_else(|| Ok(self.none()), |v| self.values(v))
     }
 
-    fn pulse_limits(&mut self, limits: &PulseLimits) -> PyResult<Bound<'py, PyAny>> {
-        let fields = vec![
-            ("reject", self.values(&limits.reject)?),
-            ("error", self.opt_values(limits.error.as_ref())?),
-        ];
-        self.call(&self.classes.pulse_limits, fields)
-    }
-
-    fn delay(&mut self, delay: &DelayValues) -> PyResult<Bound<'py, PyAny>> {
-        let rvalues = delay.rvalues().map(|v| self.values(v)).collect::<PyResult<Vec<_>>>()?;
-        let limits = if delay.has_limits() {
-            let items = delay
-                .delvals()
-                .iter()
-                .map(|Delval { limits, .. }| match limits {
-                    Some(limits) => self.pulse_limits(limits),
-                    None => Ok(self.none()),
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            self.tuple(items)?
-        } else {
-            self.none()
-        };
-        let fields = vec![("rvalues", self.tuple(rvalues)?), ("limits", limits)];
-        self.call(&self.classes.delay_values, fields)
+    fn delay(&self, delay: &DelayValues) -> PyResult<Bound<'py, PyAny>> {
+        Bound::new(self.py, PyDelayValues(delay.clone())).map(Bound::into_any)
     }
 
     fn cond(&self, cond: &sdf::Cond) -> PyResult<Bound<'py, PyAny>> {

@@ -314,7 +314,29 @@ def entry_to_dict(entry: Entry) -> dict[str, Any]:
     A ``CONDELSE`` becomes an empty mapping, so it stays distinct from an
     absent condition, which becomes None.
     """
-    return {"type": str(entry.type), **asdict(entry)}
+    return {"type": str(entry.type), **asdict(entry, dict_factory=_plain_fields)}
+
+
+def _plain(value: object) -> object:
+    match value:
+        case Values():
+            return value.to_dict()
+        case PulseLimits(reject=reject, error=error):
+            return {
+                "reject": reject.to_dict(),
+                "error": None if error is None else error.to_dict(),
+            }
+        case DelayValues(rvalues=rvalues, limits=limits):
+            return {
+                "rvalues": tuple(v.to_dict() for v in rvalues),
+                "limits": None if limits is None else tuple(map(_plain, limits)),
+            }
+        case _:
+            return value
+
+
+def _plain_fields(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    return {name: _plain(value) for name, value in items}
 
 
 def _values(data: Mapping[str, Number | None]) -> Values:

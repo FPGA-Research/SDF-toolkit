@@ -1,7 +1,6 @@
 """Tests for Verilog SDF back-annotation."""
 
 import gc
-import math
 import shutil
 import signal
 import subprocess
@@ -563,9 +562,8 @@ class TestSpecifyItems:
                 _iopath("CP", "Q", 1, edge=EdgeType.POSEDGE, cond=CondElse()),
                 "ifnone only on a path without an edge",
             ),
-            (_iopath("i", "z", math.inf), "not finite"),
         ],
-        ids=["ifnone-edge", "inf"],
+        ids=["ifnone-edge"],
     )
     def test_unexpressible_built_entry_raises(self, entry: Entry, match: str) -> None:
         with pytest.raises(AnnotationError, match=match):

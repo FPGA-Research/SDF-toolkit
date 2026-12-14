@@ -5,6 +5,8 @@ use sdf::ModelError;
 use sdf::parser::ParseError;
 
 pyo3::import_exception!(sdf_toolkit.core.values, SDFModelError);
+pyo3::import_exception!(sdf_toolkit.core.values, MissingDelayError);
+pyo3::import_exception!(sdf_toolkit.core.values, UnalignableDelayError);
 pyo3::import_exception!(sdf_toolkit.parser.errors, StandardMismatchError);
 
 pub fn model_error(error: ModelError) -> PyErr {

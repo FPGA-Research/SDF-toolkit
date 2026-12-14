@@ -6,12 +6,25 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBool, PyFloat, PyInt, PyString, PyType};
 use sdf::Number;
+use sdf::number::decimal_str;
 use std::str::FromStr;
 
 static DECIMAL: PyOnceLock<Py<PyType>> = PyOnceLock::new();
 
 fn decimal_class(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
     DECIMAL.import(py, "decimal", "Decimal")
+}
+
+pub fn decimal<'py>(py: Python<'py>, number: &Number) -> PyResult<Bound<'py, PyAny>> {
+    decimal_class(py)?.call1((decimal_str(number),))
+}
+
+pub fn opt_decimal<'py>(py: Python<'py>, number: Option<&Number>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    number.map(|n| decimal(py, n)).transpose()
+}
+
+pub fn decimal_repr(number: Option<&Number>) -> String {
+    number.map_or_else(|| "None".to_owned(), |n| format!("Decimal('{}')", decimal_str(n)))
 }
 
 fn finite(value: &Bound<'_, PyAny>, text: &Bound<'_, PyString>) -> PyResult<Number> {
@@ -44,4 +57,8 @@ pub fn to_number(value: &Bound<'_, PyAny>) -> PyResult<Number> {
         "An SDF number is a Decimal, int or float, got {}",
         value.repr()?
     )))
+}
+
+pub fn opt_number(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Number>> {
+    value.map(to_number).transpose()
 }

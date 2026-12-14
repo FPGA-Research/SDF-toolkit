@@ -33,6 +33,6 @@ def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool = False) -> str:
     Raises
     ------
     TypeError
-        If an entry is not one of the model classes, or a number is not finite.
+        If an entry is not one of the model classes.
     """
     return _native.emit_sdf(timings, uppercase_celltype=uppercase_celltype)

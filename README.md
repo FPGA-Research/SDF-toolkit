@@ -12,10 +12,12 @@ with no Python dependency, so a Rust project links it directly.
 [LALRPOP](https://github.com/lalrpop/lalrpop)
 generates its LALR(1) parser. The Python package `sdf_toolkit` is the front
 end. A PyO3 extension module, `sdf_toolkit._native`,
-moves files between the Rust model and the Python model, which stays a set of
-frozen dataclasses with exact `Decimal` values. Analysis, transformation, Verilog
-annotation and the [NetworkX](https://networkx.org/) timing graphs are Python,
-and the CLI is [Typer](https://typer.tiangolo.com/).
+moves files between the Rust model and the Python model. The timescale and the
+delay values (`Values`, `PulseLimits`, `DelayValues`) are Rust classes that give
+exact `Decimal` values; the entries, header and file are frozen dataclasses.
+Analysis, transformation, Verilog annotation and the
+[NetworkX](https://networkx.org/) timing graphs are Python, and the CLI is
+[Typer](https://typer.tiangolo.com/).
 
 This is an independent rewrite inspired by
 [f4pga-sdf-timing](https://github.com/chipsalliance/f4pga-sdf-timing). It is

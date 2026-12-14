@@ -185,6 +185,34 @@ class TestDelayValuesArithmetic:
         assert a.approx_eq(b) is equal
 
 
+class TestDecimalContext:
+    """Results equal Python Decimal arithmetic in the default context."""
+
+    @pytest.mark.parametrize(
+        ("a", "b"),
+        [
+            ("1.0", "1.0"),
+            ("1.0", "0"),
+            ("-1", "0"),
+            ("-0", "-0"),
+            ("0.0", "-0E-28"),
+            ("6.5333447E+25", "0E-16"),
+            ("9999999999999999999999999999", "1"),
+            ("1.1111111111111111", "1.1111111111111111"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "operation", [operator.add, operator.sub, operator.mul, lambda a, _: -a]
+    )
+    def test_matches_python_decimal(self, a, b, operation) -> None:
+        a, b = Decimal(a), Decimal(b)
+        if operation is operator.mul:
+            result = Values(min=a) * b
+        else:
+            result = operation(Values(min=a), Values(min=b))
+        assert str(result.min) == str(operation(a, b))
+
+
 class TestRoundTrip:
     def test_add_sub_roundtrip(self) -> None:
         a = Values(1.5, 2.7, 3.9)

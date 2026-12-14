@@ -53,5 +53,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(parse_sdf, module)?)?;
     module.add_function(wrap_pyfunction!(emit_sdf, module)?)?;
     module.add_class::<values::PyTimescale>()?;
+    module.add_class::<values::PyValues>()?;
+    module.add_class::<values::PyPulseLimits>()?;
+    module.add_class::<values::PyDelayValues>()?;
     Ok(())
 }

@@ -1,5 +1,9 @@
 """Tests for model.py: header, values, delay transitions, entries and JSON form."""
 
+import copy
+import pickle
+from decimal import Decimal
+
 import pytest
 
 from sdf_toolkit.core.checks import Period, Setup, SetupHold, Width
@@ -37,6 +41,7 @@ from sdf_toolkit.core.values import (
     DelayValues,
     MissingDelayError,
     PulseLimits,
+    SDFModelError,
     Timescale,
     Values,
 )
@@ -135,6 +140,127 @@ class TestValues:
         v = Values(min=1.0)
         with pytest.raises(AttributeError):
             v.min = 2.0  # type: ignore[misc]
+
+
+_LIMITED = DelayValues(
+    rvalues=(_v(1), Values(typ=2)),
+    limits=(PulseLimits(reject=_v(0.5), error=Values(max=Decimal("0.80"))), None),
+)
+
+
+_VALUE_OBJECTS = [
+    Timescale(value=10, unit=TimeUnit.PS),
+    Values(min=0.1, typ=None, max=Decimal("0.30")),
+    PulseLimits(reject=_v(0.5)),
+    _LIMITED,
+]
+
+
+class TestValueClasses:
+    @pytest.mark.parametrize(
+        ("value", "text"),
+        [
+            (_VALUE_OBJECTS[0], "Timescale(value=10, unit=<TimeUnit.PS: 'ps'>)"),
+            (
+                _VALUE_OBJECTS[1],
+                "Values(min=Decimal('0.1'), typ=None, max=Decimal('0.30'))",
+            ),
+            (
+                _VALUE_OBJECTS[2],
+                "PulseLimits(reject=Values(min=Decimal('0.5'), typ=Decimal('0.5'), "
+                "max=Decimal('0.5')), error=None)",
+            ),
+            (
+                DelayValues.of(Values(typ=1)),
+                "DelayValues(rvalues=(Values(min=None, typ=Decimal('1'), max=None),),"
+                " limits=None)",
+            ),
+        ],
+    )
+    def test_repr_matches_the_dataclass_form(self, value, text):
+        assert repr(value) == text
+
+    @pytest.mark.parametrize("value", _VALUE_OBJECTS)
+    @pytest.mark.parametrize(
+        "clone",
+        [pickle.dumps, copy.copy, copy.deepcopy],
+        ids=["pickle", "copy", "deepcopy"],
+    )
+    def test_copies_equal_the_original(self, value, clone):
+        copied = clone(value)
+        restored = pickle.loads(copied) if isinstance(copied, bytes) else copied
+        assert restored == value
+        assert hash(restored) == hash(value)
+
+    @pytest.mark.parametrize(
+        ("value", "changes", "expected"),
+        [
+            (
+                _VALUE_OBJECTS[0],
+                {"unit": TimeUnit.NS},
+                Timescale(value=10, unit=TimeUnit.NS),
+            ),
+            (_VALUE_OBJECTS[1], {"min": None}, Values(max=Decimal("0.30"))),
+            (_VALUE_OBJECTS[1], {"typ": 2}, Values(0.1, 2, Decimal("0.30"))),
+            (
+                _VALUE_OBJECTS[2],
+                {"error": _v(1)},
+                PulseLimits(reject=_v(0.5), error=_v(1)),
+            ),
+            (
+                _LIMITED,
+                {"limits": None},
+                DelayValues(rvalues=(_v(1), Values(typ=2))),
+            ),
+        ],
+    )
+    def test_replace_sets_only_the_given_fields(self, value, changes, expected):
+        assert value.replace(**changes) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "fields"),
+        [
+            (_VALUE_OBJECTS[0], (10, TimeUnit.PS)),
+            (_VALUE_OBJECTS[1], (Decimal("0.1"), None, Decimal("0.30"))),
+            (_VALUE_OBJECTS[2], (_v(0.5), None)),
+            (_LIMITED, (_LIMITED.rvalues, _LIMITED.limits)),
+        ],
+    )
+    def test_positional_pattern_reads_the_fields_in_order(self, value, fields):
+        match value:
+            case Timescale(a, b) | PulseLimits(a, b) | DelayValues(a, b):
+                assert (a, b) == fields
+            case Values(a, b, c):
+                assert (a, b, c) == fields
+            case _:
+                pytest.fail(f"no class pattern matched {value!r}")
+
+    @pytest.mark.parametrize(
+        ("delay", "matched"),
+        [
+            (DelayValues.of(_v(1), _v(2)), True),
+            (DelayValues.of(_v(1)), False),
+            (_LIMITED, False),
+        ],
+        ids=["two-rvalues", "one-rvalue", "limited"],
+    )
+    def test_keyword_pattern_on_rvalues_tuple(self, delay, matched):
+        match delay:
+            case DelayValues(rvalues=(fast, slow), limits=None):
+                assert (fast, slow) == (_v(1), _v(2))
+                assert matched
+            case _:
+                assert not matched
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), Decimal("NaN")])
+    @pytest.mark.parametrize(
+        "build",
+        [lambda v: Values(min=v), lambda v: Values(1, 2, 3).map(lambda _: v)],
+        ids=["construct", "map"],
+    )
+    def test_a_non_finite_number_is_rejected(self, value, build):
+        with pytest.raises(SDFModelError, match="finite"):
+            build(value)
 
 
 class TestDelayValuesCount:
