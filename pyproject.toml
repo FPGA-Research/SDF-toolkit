@@ -1,6 +1,6 @@
 [project]
 name = "sdf-toolkit"
-dynamic = ["version"]
+version = "0.4.1"
 description = "Python library for working Standard Delay Format (SDF) Timing Annotation files."
 readme = "README.md"
 license = { text = "Apache-2.0" }
