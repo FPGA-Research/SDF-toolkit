@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/sdf"]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/KelvinChung2000/sdf-toolkit"
+
+[workspace.dependencies]
+bigdecimal = "0.4.11"
+indexmap = "2.15"
+strum = { version = "0.28", features = ["derive"] }
+thiserror = "2"
+rstest = "0.29"
+
+[profile.release]
+debug = "line-tables-only"
