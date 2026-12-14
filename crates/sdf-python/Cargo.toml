@@ -13,3 +13,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { workspace = true }
+sdf = { workspace = true }

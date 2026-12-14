@@ -1,0 +1,3 @@
+from sdf_toolkit.core.sdffile import SDFFile
+
+def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
