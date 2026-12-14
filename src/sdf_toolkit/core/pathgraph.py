@@ -630,7 +630,7 @@ class TimingGraph:
                     match entry:
                         case Iopath() | Interconnect():
                             source, sink = (
-                                replace(p, port=pin(p.port)) for p in entry.pins
+                                p.replace(port=pin(p.port)) for p in entry.pins
                             )
                             arc = TimingEdge(
                                 source=source.port,
@@ -694,11 +694,10 @@ class TimingGraph:
                             # Pulse limits filter glitches; the arc delay stays.
                             pass
                         case Setup() | Hold() | SetupHold():
-                            key = replace(
-                                entry.key,
+                            key = entry.key.replace(
                                 pins=tuple(
-                                    replace(p, port=pin(p.port)) for p in entry.pins
-                                ),
+                                    p.replace(port=pin(p.port)) for p in entry.pins
+                                )
                             )
                             register_instances.add(instance)
                             pair = (pin(entry.data.port), pin(entry.reference.port))

@@ -143,7 +143,7 @@ fn number_or_none(value: &Bound<'_, PyAny>) -> PyResult<Option<Number>> {
     opt_number(Some(value).filter(|v| !v.is_none()))
 }
 
-fn call_on_decimal<'a, 'py>(function: &'a Bound<'py, PyAny>) -> impl FnMut(&Number) -> PyResult<Number> + 'a {
+pub fn call_on_decimal<'a, 'py>(function: &'a Bound<'py, PyAny>) -> impl FnMut(&Number) -> PyResult<Number> + 'a {
     move |number| to_number(&function.call1((decimal(function.py(), number)?,))?)
 }
 

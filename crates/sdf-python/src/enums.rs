@@ -2,7 +2,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyString, PyType};
-use sdf::{Corner, EdgeSelect, TimeUnit, Transition};
+use sdf::{Corner, DelayMode, Divider, EdgeSelect, EdgeType, EntryType, TimeUnit, Transition};
 use std::str::FromStr;
 
 pub trait PyEnum: FromStr + AsRef<str> + Copy {
@@ -26,6 +26,10 @@ py_enum!(TimeUnit, "TimeUnit");
 py_enum!(Corner, "Corner");
 py_enum!(Transition, "Transition");
 py_enum!(EdgeSelect, "EdgeSelect");
+py_enum!(EdgeType, "EdgeType");
+py_enum!(DelayMode, "DelayMode");
+py_enum!(EntryType, "EntryType");
+py_enum!(Divider, "Divider");
 
 pub fn member<T: PyEnum>(py: Python<'_>, value: T) -> PyResult<Bound<'_, PyAny>> {
     T::class(py)

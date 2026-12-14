@@ -1,13 +1,19 @@
+#[macro_use]
+mod model;
+
 mod classes;
 mod decimal;
+mod delays;
 mod enums;
 mod errors;
 mod from_python;
 mod to_python;
 mod values;
 
-use pyo3::exceptions::PyValueError;
+use crate::model::{Model, kwargs};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 use sdf::parser::{ParseOptions, SdfStandard};
 use sdf::writer::CellTypeCase;
 
@@ -48,6 +54,37 @@ fn emit_sdf(py: Python<'_>, timings: &Bound<'_, PyAny>, uppercase_celltype: bool
     Ok(py.detach(|| sdf::emit_sdf(&file, case)))
 }
 
+macro_rules! model_classes {
+    ($callback:ident) => {
+        $callback!(
+            delays::PyCond,
+            delays::PyCondElse,
+            delays::PyPortSpec,
+            delays::PyTimingPortSpec,
+            delays::PyRetain,
+            delays::PyArcKey
+        )
+    };
+}
+
+/// Return the fields of an SDF model object by name, in definition order.
+#[pyfunction]
+fn field_values<'py>(model: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
+    let py = model.py();
+    macro_rules! dispatch {
+        ($($class:ty),*) => {
+            $(if let Ok(object) = model.cast::<$class>() {
+                return kwargs(py, object.get().fields(py)?);
+            })*
+        };
+    }
+    model_classes!(dispatch);
+    Err(PyTypeError::new_err(format!(
+        "{} is not an SDF model class",
+        model.get_type().name()?
+    )))
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(parse_sdf, module)?)?;
@@ -56,5 +93,12 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<values::PyValues>()?;
     module.add_class::<values::PyPulseLimits>()?;
     module.add_class::<values::PyDelayValues>()?;
+    module.add_function(wrap_pyfunction!(field_values, module)?)?;
+    macro_rules! add_classes {
+        ($($class:ty),*) => {
+            $(module.add_class::<$class>()?;)*
+        };
+    }
+    model_classes!(add_classes);
     Ok(())
 }

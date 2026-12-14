@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar
 
+from sdf_toolkit._native import field_values
 from sdf_toolkit.core.checks import (
     BidirectSkew,
     Hold,
@@ -331,11 +332,15 @@ def _plain(value: object) -> object:
                 "rvalues": tuple(v.to_dict() for v in rvalues),
                 "limits": None if limits is None else tuple(map(_plain, limits)),
             }
+        case tuple():
+            return tuple(map(_plain, value))
+        case Cond() | CondElse() | PortSpec() | TimingPortSpec() | Retain() | ArcKey():
+            return _plain_fields(field_values(value).items())
         case _:
             return value
 
 
-def _plain_fields(items: list[tuple[str, Any]]) -> dict[str, Any]:
+def _plain_fields(items: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     return {name: _plain(value) for name, value in items}
 
 
