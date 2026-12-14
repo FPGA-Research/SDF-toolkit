@@ -1,7 +1,8 @@
-use crate::enums::{Corner, TimeUnit};
-use crate::error::ModelError;
+use crate::enums::{Corner, EdgeSelect, TimeUnit, Transition};
+use crate::error::{DelayArithmeticError, ModelError, UnalignableDelayError};
 use crate::number::{Number, format_whole};
 use crate::repr::python_repr;
+use std::convert::Infallible;
 use std::fmt;
 use std::str::FromStr;
 
@@ -120,6 +121,53 @@ impl Values {
     pub fn corners(&self) -> [Option<&Number>; 3] {
         [self.min.as_ref(), self.typ.as_ref(), self.max.as_ref()]
     }
+
+    pub fn try_map<E>(&self, mut f: impl FnMut(&Number) -> Result<Number, E>) -> Result<Self, E> {
+        let mut apply = |value: &Option<Number>| value.as_ref().map(&mut f).transpose();
+        Ok(Self {
+            min: apply(&self.min)?,
+            typ: apply(&self.typ)?,
+            max: apply(&self.max)?,
+        })
+    }
+
+    pub fn map(&self, f: impl Fn(&Number) -> Number) -> Self {
+        let Ok(mapped) = self.try_map(|n| Ok::<_, Infallible>(f(n)));
+        mapped
+    }
+
+    fn zip_with(&self, other: &Self, f: impl Fn(&Number, &Number) -> Number) -> Self {
+        let apply = |a: &Option<Number>, b: &Option<Number>| a.as_ref().zip(b.as_ref()).map(|(a, b)| f(a, b));
+        Self {
+            min: apply(&self.min, &other.min),
+            typ: apply(&self.typ, &other.typ),
+            max: apply(&self.max, &other.max),
+        }
+    }
+
+    pub fn add(&self, other: &Self) -> Self {
+        self.zip_with(other, Number::add)
+    }
+
+    pub fn sub(&self, other: &Self) -> Self {
+        self.zip_with(other, Number::sub)
+    }
+
+    pub fn neg(&self) -> Self {
+        self.map(Number::neg)
+    }
+
+    pub fn scale(&self, factor: &Number) -> Self {
+        self.map(|v| v.mul(factor))
+    }
+
+    pub fn approx_eq(&self, other: &Self, tolerance: &Number) -> bool {
+        self.corners().into_iter().zip(other.corners()).all(|pair| match pair {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.sub(b).abs() <= *tolerance,
+            _ => false,
+        })
+    }
 }
 
 pub fn require_non_negative(owner: &dyn fmt::Display, field: &str, values: Option<&Values>) -> Result<(), ModelError> {
@@ -138,6 +186,24 @@ pub fn require_non_negative(owner: &dyn fmt::Display, field: &str, values: Optio
 pub struct PulseLimits {
     pub reject: Values,
     pub error: Option<Values>,
+}
+
+impl PulseLimits {
+    pub fn try_map<E>(&self, mut f: impl FnMut(&Number) -> Result<Number, E>) -> Result<Self, E> {
+        Ok(Self {
+            reject: self.reject.try_map(&mut f)?,
+            error: self.error.as_ref().map(|e| e.try_map(&mut f)).transpose()?,
+        })
+    }
+
+    pub fn approx_eq(&self, other: &Self, tolerance: &Number) -> bool {
+        let errors_match = match (&self.error, &other.error) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.approx_eq(b, tolerance),
+            _ => false,
+        };
+        errors_match && self.reject.approx_eq(&other.reject, tolerance)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -175,7 +241,35 @@ impl RvalueCount {
             other => Self::of(other),
         }
     }
+
+    fn padded_len(count: usize) -> usize {
+        Self::padded(count).map_or(count, |c| c as usize)
+    }
 }
+
+const fn two_value_index(transition: Transition) -> usize {
+    match transition {
+        Transition::T10 | Transition::T1Z | Transition::TZ0 => 1,
+        _ => 0,
+    }
+}
+
+const fn three_value_index(transition: Transition) -> usize {
+    match transition {
+        Transition::T10 | Transition::TZ0 => 1,
+        Transition::T0Z | Transition::T1Z => 2,
+        _ => 0,
+    }
+}
+
+const SIX_TRANSITIONS: [Transition; 6] = [
+    Transition::T01,
+    Transition::T10,
+    Transition::T0Z,
+    Transition::TZ1,
+    Transition::T1Z,
+    Transition::TZ0,
+];
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DelayValues {
@@ -219,6 +313,198 @@ impl DelayValues {
 
     pub fn has_limits(&self) -> bool {
         self.delvals.iter().any(|d| d.limits.is_some())
+    }
+
+    pub fn from_parts(rvalues: Vec<Values>, limits: Option<Vec<Option<PulseLimits>>>) -> Result<Self, ModelError> {
+        let Some(limits) = limits.filter(|_| RvalueCount::of(rvalues.len()).is_some()) else {
+            return Self::new(rvalues.into_iter().map(Delval::from).collect());
+        };
+        if limits.len() != rvalues.len() {
+            return Err(ModelError(format!(
+                "Pulse limits have {} positions for {} rvalues; give one per rvalue",
+                limits.len(),
+                rvalues.len()
+            )));
+        }
+        if limits.iter().all(Option::is_none) {
+            return Err(ModelError(
+                "Pulse limits hold no limit; pass limits=None instead".to_owned(),
+            ));
+        }
+        Self::new(
+            rvalues
+                .into_iter()
+                .zip(limits)
+                .map(|(value, limits)| Delval { value, limits })
+                .collect(),
+        )
+    }
+
+    pub fn padded_parts(
+        mut rvalues: Vec<Values>,
+        limits: Option<Vec<Option<PulseLimits>>>,
+    ) -> Result<Self, ModelError> {
+        let fill = RvalueCount::padded_len(rvalues.len()) - rvalues.len();
+        rvalues.resize_with(rvalues.len() + fill, Values::default);
+        let limits = limits.map(|mut limits| {
+            limits.resize_with(limits.len() + fill, || None);
+            limits
+        });
+        Self::from_parts(rvalues, limits)
+    }
+
+    pub fn limits(&self) -> Option<impl ExactSizeIterator<Item = Option<&PulseLimits>>> {
+        self.has_limits()
+            .then(|| self.delvals.iter().map(|d| d.limits.as_ref()))
+    }
+
+    pub fn for_transition(&self, transition: Transition) -> Result<&Values, ModelError> {
+        let index = transition as usize;
+        let count = self.count();
+        if count == RvalueCount::Twelve {
+            return Ok(&self.delvals[index].value);
+        }
+        if index >= SIX_TRANSITIONS.len() {
+            return Err(ModelError(format!(
+                "Transition {transition} needs 12 rvalues; this delay has {}",
+                count as usize
+            )));
+        }
+        let position = match count {
+            RvalueCount::One => 0,
+            RvalueCount::Two => two_value_index(transition),
+            RvalueCount::Three => three_value_index(transition),
+            RvalueCount::Six | RvalueCount::Twelve => index,
+        };
+        Ok(&self.delvals[position].value)
+    }
+
+    fn six_value_form(&self) -> Vec<&Values> {
+        SIX_TRANSITIONS
+            .iter()
+            .map(|t| {
+                self.for_transition(*t)
+                    .expect("every delay times the six 0, 1 and Z transitions")
+            })
+            .collect()
+    }
+
+    pub fn scalar(&self, corner: Corner, edge: EdgeSelect) -> Option<&Number> {
+        let rise_or_fall = |transition| {
+            self.for_transition(transition)
+                .expect("every delay times the 01 and 10 transitions")
+                .at(corner)
+        };
+        let mut present = match edge {
+            EdgeSelect::Rise => vec![rise_or_fall(Transition::T01)],
+            EdgeSelect::Fall => vec![rise_or_fall(Transition::T10)],
+            EdgeSelect::Worst | EdgeSelect::Best => self.rvalues().map(|v| v.at(corner)).collect(),
+        }
+        .into_iter()
+        .flatten();
+        let first = present.next()?;
+        Some(present.fold(first, |kept, v| {
+            let replaces = match edge {
+                EdgeSelect::Best => v < kept,
+                _ => v > kept,
+            };
+            if replaces { v } else { kept }
+        }))
+    }
+
+    pub fn aligned<'a>(&'a self, other: &'a Self) -> Result<(Vec<&'a Values>, Vec<&'a Values>), UnalignableDelayError> {
+        let mine: Vec<&Values> = self.rvalues().collect();
+        let theirs: Vec<&Values> = other.rvalues().collect();
+        let (m, t) = (mine.len(), theirs.len());
+        if m == t {
+            return Ok((mine, theirs));
+        }
+        if (m == 12) != (t == 12) {
+            return Err(UnalignableDelayError(format!(
+                "Cannot align a {m}-rvalue delay with a {t}-rvalue delay; only the 12-value form gives the X transitions"
+            )));
+        }
+        if m == 1 {
+            return Ok((vec![mine[0]; t], theirs));
+        }
+        if t == 1 {
+            return Ok((mine, vec![theirs[0]; m]));
+        }
+        Ok((self.six_value_form(), other.six_value_form()))
+    }
+
+    fn combine(
+        &self,
+        other: &Self,
+        operation: &str,
+        f: impl Fn(&Values, &Values) -> Values,
+    ) -> Result<Self, DelayArithmeticError> {
+        if self.has_limits() || other.has_limits() {
+            return Err(DelayArithmeticError::PulseLimits(ModelError(format!(
+                "Cannot {operation} delays that carry pulse limits, since the limits of the result are not \
+                 defined. Drop the limits first with delay.replace(limits=None)."
+            ))));
+        }
+        let (mine, theirs) = self.aligned(other)?;
+        let delvals = mine
+            .into_iter()
+            .zip(theirs)
+            .map(|(a, b)| Delval::from(f(a, b)))
+            .collect();
+        Ok(Self::new(delvals).expect("aligned delays keep a legal rvalue count"))
+    }
+
+    pub fn add(&self, other: &Self) -> Result<Self, DelayArithmeticError> {
+        self.combine(other, "add", Values::add)
+    }
+
+    pub fn sub(&self, other: &Self) -> Result<Self, DelayArithmeticError> {
+        self.combine(other, "subtract", Values::sub)
+    }
+
+    pub fn try_map<E>(&self, mut f: impl FnMut(&Number) -> Result<Number, E>) -> Result<Self, E> {
+        let values: Vec<Values> = self.rvalues().map(|v| v.try_map(&mut f)).collect::<Result<_, E>>()?;
+        let limits: Vec<Option<PulseLimits>> = self
+            .delvals
+            .iter()
+            .map(|d| d.limits.as_ref().map(|l| l.try_map(&mut f)).transpose())
+            .collect::<Result<_, E>>()?;
+        let delvals = values
+            .into_iter()
+            .zip(limits)
+            .map(|(value, limits)| Delval { value, limits })
+            .collect();
+        Ok(Self { delvals })
+    }
+
+    pub fn scale(&self, factor: &Number) -> Self {
+        let Ok(scaled) = self.try_map(|n| Ok::<_, Infallible>(n.mul(factor)));
+        scaled
+    }
+
+    pub fn approx_eq(&self, other: &Self, tolerance: &Number) -> bool {
+        let limits_match = match (self.has_limits(), other.has_limits()) {
+            (false, false) => true,
+            (true, true) => {
+                self.delvals.len() == other.delvals.len()
+                    && self
+                        .delvals
+                        .iter()
+                        .zip(&other.delvals)
+                        .all(|(a, b)| match (&a.limits, &b.limits) {
+                            (None, None) => true,
+                            (Some(a), Some(b)) => a.approx_eq(b, tolerance),
+                            _ => false,
+                        })
+            }
+            _ => false,
+        };
+        limits_match
+            && self.delvals.len() == other.delvals.len()
+            && self
+                .rvalues()
+                .zip(other.rvalues())
+                .all(|(a, b)| a.approx_eq(b, tolerance))
     }
 }
 
@@ -279,6 +565,64 @@ mod tests {
                 .0
                 .starts_with(&format!("An SDF delay takes (1, 2, 3, 6, 12) rvalues, got {count}."))
         );
+    }
+
+    fn delay(maxima: &[&str]) -> DelayValues {
+        DelayValues::of(maxima.iter().map(|m| Values::uniform(n(m)))).unwrap()
+    }
+
+    #[rstest]
+    #[case(&["1", "2"], &["10", "20"], &["11", "22"])]
+    #[case(&["1"], &["10", "20", "30"], &["11", "21", "31"])]
+    #[case(&["10", "20"], &["1"], &["11", "21"])]
+    #[case(&["1", "2"], &["10", "20", "30"], &["11", "22", "31", "11", "32", "22"])]
+    fn add_aligns_rvalue_forms(#[case] a: &[&str], #[case] b: &[&str], #[case] expected: &[&str]) {
+        assert_eq!(delay(a).add(&delay(b)).unwrap(), delay(expected));
+    }
+
+    #[rstest]
+    #[case(&["1"])]
+    #[case(&["1", "2"])]
+    fn only_twelve_aligns_with_twelve(#[case] short: &[&str]) {
+        let twelve = delay(&["0"; 12]);
+        assert!(matches!(
+            delay(short).add(&twelve),
+            Err(DelayArithmeticError::Unalignable(_))
+        ));
+    }
+
+    #[rstest]
+    #[case(EdgeSelect::Worst, "3.0")]
+    #[case(EdgeSelect::Best, "1.0")]
+    #[case(EdgeSelect::Rise, "1.0")]
+    #[case(EdgeSelect::Fall, "3.0")]
+    fn scalar_keeps_the_first_extreme(#[case] edge: EdgeSelect, #[case] expected: &str) {
+        let delay = delay(&["1.0", "3.0", "1", "3", "3", "2"]);
+        let found = delay.scalar(Corner::Max, edge).map(crate::number::decimal_str);
+        assert_eq!(found.as_deref(), Some(expected));
+    }
+
+    #[rstest]
+    #[case(Transition::T0X, 6)]
+    #[case(Transition::TZX, 3)]
+    fn x_transitions_need_twelve_rvalues(#[case] transition: Transition, #[case] count: usize) {
+        let delay = delay(&vec!["1"; count]);
+        assert_eq!(
+            delay.for_transition(transition).unwrap_err().0,
+            format!("Transition {transition} needs 12 rvalues; this delay has {count}")
+        );
+    }
+
+    #[rstest]
+    #[case(1, Some(vec![None]), "Pulse limits hold no limit; pass limits=None instead")]
+    #[case(1, Some(vec![None, None]), "Pulse limits have 2 positions for 1 rvalues; give one per rvalue")]
+    fn from_parts_checks_the_limits(
+        #[case] count: usize,
+        #[case] limits: Option<Vec<Option<PulseLimits>>>,
+        #[case] message: &str,
+    ) {
+        let error = DelayValues::from_parts(vec![Values::default(); count], limits).unwrap_err();
+        assert_eq!(error.0, message);
     }
 
     #[rstest]

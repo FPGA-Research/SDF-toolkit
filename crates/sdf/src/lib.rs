@@ -14,7 +14,7 @@ mod repr;
 pub use builder::{CellBuilder, SdfBuilder};
 pub use entries::*;
 pub use enums::*;
-pub use error::{ModelError, NameError};
+pub use error::{DelayArithmeticError, ModelError, NameError, UnalignableDelayError};
 pub use file::{Cells, Header, SdfFile};
 pub use number::Number;
 pub use parser::{ParseError, ParseOptions, PositionedError, SdfStandard, SyntaxError, parse_sdf};

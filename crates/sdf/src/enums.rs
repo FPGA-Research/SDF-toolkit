@@ -95,6 +95,15 @@ pub enum Transition {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Display, EnumString, EnumIter, AsRefStr, IntoStaticStr)]
 #[strum(serialize_all = "lowercase")]
+pub enum EdgeSelect {
+    Rise,
+    Fall,
+    Worst,
+    Best,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Display, EnumString, EnumIter, AsRefStr, IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
 pub enum DelayMode {
     Absolute,
     Increment,

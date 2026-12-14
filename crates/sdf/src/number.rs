@@ -1,10 +1,33 @@
-use bigdecimal::BigDecimal;
-use bigdecimal::num_bigint::Sign;
+use bigdecimal::num_bigint::{BigInt, Sign};
+use bigdecimal::{BigDecimal, RoundingMode, Zero};
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroU64;
 use std::ops::Range;
 use std::str::FromStr;
+
+const CONTEXT_PRECISION: NonZeroU64 = NonZeroU64::new(28).expect("28 is not zero");
+
+const ZERO_OPERAND_DIGITS: i64 = 29;
+
+fn rescaled(value: &BigDecimal, scale: i64) -> BigDecimal {
+    let (coefficient, current) = value.as_bigint_and_exponent();
+    let shift = u32::try_from(scale - current).expect("rescaled only appends zeros");
+    BigDecimal::new(coefficient * BigInt::from(10).pow(shift), scale)
+}
+
+fn round_to_context(value: BigDecimal) -> BigDecimal {
+    if value.digits() <= CONTEXT_PRECISION.get() {
+        return value;
+    }
+    let rounded = value.with_precision_round(CONTEXT_PRECISION, RoundingMode::HalfEven);
+    if rounded.digits() > CONTEXT_PRECISION.get() {
+        rounded.with_precision_round(CONTEXT_PRECISION, RoundingMode::HalfEven)
+    } else {
+        rounded
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Number {
@@ -23,6 +46,65 @@ impl Number {
 
     pub fn is_sign_negative(&self) -> bool {
         self.negative_zero || self.is_negative()
+    }
+
+    fn rounded(exact: BigDecimal, zero_is_negative: bool) -> Self {
+        let value = round_to_context(exact);
+        Self {
+            negative_zero: zero_is_negative && value.is_zero(),
+            value,
+        }
+    }
+
+    fn scale(&self) -> i64 {
+        self.value.fractional_digit_count()
+    }
+
+    fn negated(&self) -> Self {
+        Self {
+            value: -&self.value,
+            negative_zero: self.value.is_zero() && !self.negative_zero,
+        }
+    }
+
+    pub fn add(&self, other: &Self) -> Self {
+        let scale = self.scale().max(other.scale());
+        match (self.value.is_zero(), other.value.is_zero()) {
+            (true, true) => Self::rounded(
+                BigDecimal::new(BigInt::zero(), scale),
+                self.negative_zero && other.negative_zero,
+            ),
+            (true, false) => Self::rounded(
+                rescaled(&other.value, scale.min(other.scale() + ZERO_OPERAND_DIGITS)),
+                false,
+            ),
+            (false, true) => Self::rounded(
+                rescaled(&self.value, scale.min(self.scale() + ZERO_OPERAND_DIGITS)),
+                false,
+            ),
+            (false, false) => Self::rounded(rescaled(&self.value, scale) + rescaled(&other.value, scale), false),
+        }
+    }
+
+    pub fn sub(&self, other: &Self) -> Self {
+        self.add(&other.negated())
+    }
+
+    pub fn mul(&self, other: &Self) -> Self {
+        let (a, a_scale) = self.value.as_bigint_and_exponent();
+        let (b, b_scale) = other.value.as_bigint_and_exponent();
+        Self::rounded(
+            BigDecimal::new(a * b, a_scale + b_scale),
+            self.is_sign_negative() != other.is_sign_negative(),
+        )
+    }
+
+    pub fn neg(&self) -> Self {
+        Self::rounded(-&self.value, false)
+    }
+
+    pub fn abs(&self) -> Self {
+        Self::rounded(self.value.abs(), false)
     }
 }
 
@@ -205,6 +287,62 @@ mod tests {
     #[case("100", "100")]
     fn decimal_str_matches_python_str(#[case] text: &str, #[case] expected: &str) {
         assert_eq!(decimal_str(&Number::from_str(text).unwrap()), expected);
+    }
+
+    fn n(text: &str) -> Number {
+        Number::from_str(text).unwrap()
+    }
+
+    #[rstest]
+    #[case("0.10", "0.2", "0.30")]
+    #[case("-0", "-0", "-0")]
+    #[case("-0", "0", "0")]
+    #[case("1.0", "-1.00", "0.00")]
+    #[case("1E+1", "1", "11")]
+    #[case("1234567890123456789012345678", "0.5", "1234567890123456789012345678")]
+    #[case("1234567890123456789012345677", "0.5", "1234567890123456789012345678")]
+    #[case("9999999999999999999999999999", "1", "1.000000000000000000000000000E+28")]
+    #[case("1", "1E-30", "1.000000000000000000000000000")]
+    #[case("6.5333447E+25", "0E-16", "65333447000000000000000000.00")]
+    #[case("0.0", "-0E-28", "0E-28")]
+    #[case("-0E+1", "-2.3E+29", "-2.300000000000000000000000000E+29")]
+    fn add_matches_python_default_context(#[case] a: &str, #[case] b: &str, #[case] expected: &str) {
+        assert_eq!(decimal_str(&n(a).add(&n(b))), expected);
+    }
+
+    #[rstest]
+    #[case("-0", "0", "-0")]
+    #[case("0", "-0", "0")]
+    #[case("-1", "-1", "0")]
+    #[case("0.3", "0.1", "0.2")]
+    fn sub_matches_python_default_context(#[case] a: &str, #[case] b: &str, #[case] expected: &str) {
+        assert_eq!(decimal_str(&n(a).sub(&n(b))), expected);
+    }
+
+    #[rstest]
+    #[case("-1", "0", "-0")]
+    #[case("-0", "-3", "0")]
+    #[case("1.5", "2", "3.0")]
+    #[case("1.0", "1.0", "1.00")]
+    #[case("1.0", "-0", "-0.0")]
+    #[case("1E+1", "1.0", "10")]
+    #[case("1.1111111111111111", "1.1111111111111111", "1.234567901234567876543209877")]
+    fn mul_matches_python_default_context(#[case] a: &str, #[case] b: &str, #[case] expected: &str) {
+        assert_eq!(decimal_str(&n(a).mul(&n(b))), expected);
+    }
+
+    #[rstest]
+    #[case("0", "0", "0")]
+    #[case("-0", "0", "0")]
+    #[case("1.50", "-1.50", "1.50")]
+    #[case(
+        "12345678901234567890123456789",
+        "-1.234567890123456789012345679E+28",
+        "1.234567890123456789012345679E+28"
+    )]
+    fn neg_and_abs_match_python_default_context(#[case] text: &str, #[case] negated: &str, #[case] absolute: &str) {
+        assert_eq!(decimal_str(&n(text).neg()), negated);
+        assert_eq!(decimal_str(&n(text).abs()), absolute);
     }
 
     #[rstest]
