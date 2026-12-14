@@ -1,14 +1,11 @@
 """Error raised when SDF text does not match the grammar.
 
-The serial and the chunked parse both raise {class}`SDFParseError`, so the
-size of a file never decides which class a caller catches.  It subclasses
+The Rust parser reports a syntax error as {class}`SDFParseError`.  It subclasses
 ``ValueError`` because the model raises ``ValueError`` for text that matches
 the grammar but breaks an IEEE 1497 rule, and one ``except`` covers both.
 """
 
 from functools import partial
-
-from lark import UnexpectedCharacters, UnexpectedEOF, UnexpectedInput, UnexpectedToken
 
 from sdf_toolkit.errors import SDFToolkitError
 
@@ -25,33 +22,11 @@ class SDFParseError(SDFToolkitError, ValueError):
         self.expected = expected
 
     def __reduce__(self) -> tuple[partial["SDFParseError"], tuple[str]]:
-        """Pickle the keyword fields too, so a worker process can raise it."""
+        """Pickle the keyword fields too, so the error crosses a process boundary."""
         rebuild = partial(
             type(self), line=self.line, column=self.column, expected=self.expected
         )
         return rebuild, (str(self),)
-
-    @classmethod
-    def from_lark(cls, error: UnexpectedInput, text: str) -> "SDFParseError":
-        """Describe *error*, raised while parsing *text*, with its context line."""
-        match error:
-            case UnexpectedCharacters():
-                found = repr(error.char)
-                expected = frozenset(error.allowed)
-            case UnexpectedToken(token=token) if token.type != "$END":
-                found = f"{token.type} {str(token)!r}"
-                expected = frozenset(error.expected)
-            case UnexpectedToken() | UnexpectedEOF():
-                found = "end of input"
-                expected = frozenset(str(name) for name in error.expected)
-            case _:
-                msg = f"Unhandled Lark error type {type(error).__name__}"
-                raise TypeError(msg) from error
-        message = (
-            f"SDF parsing failed at {error.line}:{error.column} - found {found}, "
-            f"expected one of {sorted(expected)}\n{error.get_context(text)}"
-        )
-        return cls(message, line=error.line, column=error.column, expected=expected)
 
 
 class UnsupportedConstructError(SDFParseError):

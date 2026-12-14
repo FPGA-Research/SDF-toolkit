@@ -7,14 +7,15 @@
 A Python library and CLI to parse, analyse and transform Standard Delay Format
 (SDF) timing annotation files, with a Rust core.
 
-The SDF object model and the writer live in `sdf`, a Rust crate with no Python
-dependency, so a Rust project links it directly. The Python package
-`sdf_toolkit` is the front end. A PyO3 extension module, `sdf_toolkit._native`,
+The SDF object model, the parser and the writer live in `sdf`, a Rust crate
+with no Python dependency, so a Rust project links it directly.
+[LALRPOP](https://github.com/lalrpop/lalrpop)
+generates its LALR(1) parser. The Python package `sdf_toolkit` is the front
+end. A PyO3 extension module, `sdf_toolkit._native`,
 moves files between the Rust model and the Python model, which stays a set of
 frozen dataclasses with exact `Decimal` values. Analysis, transformation, Verilog
 annotation and the [NetworkX](https://networkx.org/) timing graphs are Python,
-and the CLI is [Typer](https://typer.tiangolo.com/). The parser is
-[Lark](https://github.com/lark-parser/lark).
+and the CLI is [Typer](https://typer.tiangolo.com/).
 
 This is an independent rewrite inspired by
 [f4pga-sdf-timing](https://github.com/chipsalliance/f4pga-sdf-timing). It is
@@ -29,15 +30,15 @@ uv pip install sdf-toolkit
 The toolkit needs Python 3.12 or later. PyPI has abi3 wheels for Linux, macOS
 and Windows, so an install needs no Rust toolchain. A build from source, the
 sdist included, needs a stable Rust toolchain for the 2024 edition. The Python
-runtime dependencies are Lark, Typer, Rich, NetworkX and the graphviz package. The `annotate`, `annotate-transport`
+runtime dependencies are Typer, Rich, NetworkX and the graphviz package. The `annotate`, `annotate-transport`
 and `port-to-interconnect` commands and the `annotate_verilog` and
 `annotate_transport` functions need [Yosys](https://yosyshq.net/yosys/) on
 `PATH`.
 
 ## Rust crate
 
-The `sdf` crate in `crates/sdf` holds the object model, the builder and the
-writer. It is not on crates.io; depend on it from Git:
+The `sdf` crate in `crates/sdf` holds the object model, the builder, the
+parser and the writer. It is not on crates.io; depend on it from Git:
 
 ```toml
 [dependencies]
@@ -281,12 +282,6 @@ for cell_type, instances in sdf.cells.items():
 # Emit back to SDF; the header's TIMESCALE is written as parsed
 sdf_text = emit(sdf)
 ```
-
-From 4 million characters up, `parse` splits the file at cell boundaries and
-parses the chunks in worker processes. Pass `workers=1` to keep the parse in
-the calling process, or a count to fix it. A daemonic process, which may not
-have children, and a platform without the fork start method always parse
-serially.
 
 ### Timing graph and path analysis
 
@@ -623,7 +618,7 @@ found = graph.lightest_path("in0", "top/lc0/mux/X", weight)
 sdf-toolkit/
 ├── Cargo.toml                # Cargo workspace of the two crates
 ├── crates/
-│   ├── sdf/                  # Rust core: object model, builder, writer
+│   ├── sdf/                  # Rust core: object model, builder, parser, writer
 │   └── sdf-python/           # PyO3 extension module sdf_toolkit._native
 ├── src/sdf_toolkit/
 │   ├── __init__.py           # Public API re-exported from every subpackage
@@ -660,15 +655,11 @@ sdf-toolkit/
 │   │   ├── transport.py     # Per-sink transport delay annotation
 │   │   ├── writer.py        # emit_sdf, a typed call into the Rust writer
 │   │   └── yosys.py         # Typed Yosys JSON netlist and the Yosys runner
-│   ├── parser/               # Lark parser
+│   ├── parser/               # Front end of the Rust parser
 │   │   ├── __init__.py      # Package exports
-│   │   ├── chunking.py      # Split a file into CELL blocks for parallel parsing
 │   │   ├── errors.py        # SDFParseError for text the grammar rejects
-│   │   ├── grammar.py       # Grammar loading
-│   │   ├── parser.py        # Serial and parallel parse drivers
-│   │   ├── sdf.lark         # SDF grammar
-│   │   ├── standard.py      # SDFStandard and the options of one parse
-│   │   └── transformers.py  # Lark tree -> Python objects
+│   │   ├── parser.py        # parse_sdf and parse_sdf_file over the Rust parser
+│   │   └── standard.py      # SDFStandard, the standard a parse holds a file to
 │   └── transform/            # Transformations
 │       ├── __init__.py      # Package exports
 │       ├── interconnect.py  # PORT to INTERCONNECT conversion (uses Yosys)

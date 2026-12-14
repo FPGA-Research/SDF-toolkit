@@ -1,4 +1,4 @@
-"""Lark-based SDF file parser with thread-safe caching."""
+"""SDF parser front end over the Rust ``sdf`` crate."""
 
 from sdf_toolkit.parser.errors import (
     SDFParseError,
@@ -6,29 +6,15 @@ from sdf_toolkit.parser.errors import (
     StandardViolationError,
     UnsupportedConstructError,
 )
-from sdf_toolkit.parser.parser import (
-    SDFChunkParser,
-    SDFLarkParser,
-    default_workers,
-    get_parser,
-    parallel_available,
-    parse_sdf,
-    parse_sdf_file,
-)
-from sdf_toolkit.parser.standard import ParseOptions, SDFStandard
+from sdf_toolkit.parser.parser import parse_sdf, parse_sdf_file
+from sdf_toolkit.parser.standard import SDFStandard
 
 __all__ = [
-    "SDFChunkParser",
-    "SDFLarkParser",
-    "ParseOptions",
     "SDFParseError",
     "SDFStandard",
     "StandardMismatchError",
     "StandardViolationError",
     "UnsupportedConstructError",
-    "default_workers",
-    "get_parser",
-    "parallel_available",
     "parse_sdf",
     "parse_sdf_file",
 ]
