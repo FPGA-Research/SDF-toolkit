@@ -36,6 +36,10 @@ pub struct Number {
 }
 
 impl Number {
+    pub fn zero() -> Self {
+        Self::from(BigDecimal::zero())
+    }
+
     pub const fn value(&self) -> &BigDecimal {
         &self.value
     }

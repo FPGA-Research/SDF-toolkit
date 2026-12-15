@@ -1,13 +1,16 @@
 use crate::values::arithmetic_error;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyFrozenSet};
+use pyo3::types::{PyDict, PyFrozenSet, PyTuple};
+use sdf::graph::LoopPlace;
 use sdf::parser::ParseError;
-use sdf::{GraphError, ModelError};
+use sdf::{GraphError, ModelError, SearchError};
 
 pyo3::import_exception!(sdf_toolkit.core.values, SDFModelError);
 pyo3::import_exception!(sdf_toolkit.core.values, MissingDelayError);
 pyo3::import_exception!(sdf_toolkit.core.values, UnalignableDelayError);
+pyo3::import_exception!(networkx, NodeNotFound);
+pyo3::import_exception!(sdf_toolkit.core.pathgraph, TimingGraphError);
 pyo3::import_exception!(sdf_toolkit.core.pathgraph, WildcardInstanceError);
 pyo3::import_exception!(sdf_toolkit.core.pathgraph, IncrementWithoutBaseError);
 pyo3::import_exception!(sdf_toolkit.core.pathgraph, UnplacedDeviceDelayError);
@@ -30,6 +33,39 @@ pub fn graph_error(error: GraphError) -> PyErr {
         GraphError::NetDelay { .. } => NetDelayError::new_err(message),
         GraphError::UnplacedDevice { .. } => UnplacedDeviceDelayError::new_err(message),
         GraphError::Arithmetic(error) => arithmetic_error(error),
+    }
+}
+
+fn loop_error(py: Python<'_>, cycle: &[String], place: LoopPlace) -> PyResult<PyErr> {
+    let class = py.import("sdf_toolkit.core.pathgraph")?.getattr("TimingLoopError")?;
+    let kwargs = PyDict::new(py);
+    match place {
+        LoopPlace::Between { source, sink } => {
+            kwargs.set_item("source", source)?;
+            kwargs.set_item("sink", sink)?;
+        }
+        LoopPlace::Downstream { seeds } => kwargs.set_item("seeds", seeds)?,
+        LoopPlace::WholeGraph => {}
+    }
+    Ok(PyErr::from_value(
+        class.call((PyTuple::new(py, cycle)?,), Some(&kwargs))?,
+    ))
+}
+
+pub fn search_error(py: Python<'_>, error: SearchError) -> PyErr {
+    let message = error.to_string();
+    match error {
+        SearchError::UnknownPin { .. } => NodeNotFound::new_err(message),
+        SearchError::Loop { cycle, place } => {
+            loop_error(py, &cycle, place).unwrap_or_else(|import_failure| import_failure)
+        }
+        SearchError::NoTargets
+        | SearchError::NoSources
+        | SearchError::NoSeeds
+        | SearchError::NoArcToDisable { .. }
+        | SearchError::NegativeWeight { .. }
+        | SearchError::BestOfLongest
+        | SearchError::WorstOfShortest => TimingGraphError::new_err(message),
     }
 }
 

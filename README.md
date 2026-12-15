@@ -7,7 +7,7 @@
 A Python library and CLI to parse, analyse and transform Standard Delay Format
 (SDF) timing annotation files, with a Rust core.
 
-The SDF object model, the parser, the writer and the timing arc build live in
+The SDF object model, the parser, the writer and the timing graph live in
 `sdf`, a Rust crate with no Python dependency, so a Rust project links it
 directly.
 [LALRPOP](https://github.com/lalrpop/lalrpop)
@@ -18,9 +18,10 @@ numbers come back as exact `Decimal` values. The entries and the header are
 frozen, so `entry.replace(field=value)` gives a changed copy and runs the
 constructor checks again. A non-finite number (`NaN`, `Infinity`) raises
 `SDFModelError`. The package ships its type stub and `py.typed`.
-Rust turns the delay entries and register checks into timing arcs, and Python
-holds them as a [NetworkX](https://networkx.org/) graph and searches it.
-Analysis, transformation and Verilog annotation are Python, and the CLI is
+Rust also builds the timing graph and runs its path and arrival searches.
+`TimingGraph.graph` is a frozen [NetworkX](https://networkx.org/) copy, built
+on first access, and `TimingGraph.from_arcs` takes arcs from another source.
+Reports, transformation and Verilog annotation are Python, and the CLI is
 [Typer](https://typer.tiangolo.com/).
 
 This is an independent rewrite inspired by
@@ -624,7 +625,7 @@ found = graph.lightest_path("in0", "top/lc0/mux/X", weight)
 sdf-toolkit/
 ├── Cargo.toml                # Cargo workspace of the two crates
 ├── crates/
-│   ├── sdf/                  # Rust core: object model, builder, parser, writer
+│   ├── sdf/                  # Rust core: object model, parser, writer, timing graph
 │   └── sdf-python/           # PyO3 extension module sdf_toolkit._native
 ├── src/sdf_toolkit/
 │   ├── __init__.py           # Public API re-exported from every subpackage

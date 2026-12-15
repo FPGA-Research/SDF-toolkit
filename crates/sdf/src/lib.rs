@@ -17,7 +17,7 @@ pub use entries::*;
 pub use enums::*;
 pub use error::{DelayArithmeticError, ModelError, NameError, UnalignableDelayError};
 pub use file::{Cells, Header, SdfFile};
-pub use graph::{GraphError, RegisterInput, TimingArc, TimingArcs};
+pub use graph::{GraphError, RegisterInput, SearchError, TimingArc, TimingArcs, TimingGraph};
 pub use number::Number;
 pub use parser::{ParseError, ParseOptions, PositionedError, SdfStandard, SyntaxError, parse_sdf};
 pub use values::{DelayValues, Delval, PulseLimits, RvalueCount, Timescale, TimescaleValue, Values};

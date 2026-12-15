@@ -1,4 +1,5 @@
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from decimal import Decimal
 from typing import Any, ClassVar, Final, final
 
@@ -17,6 +18,7 @@ from sdf_toolkit.core.pathgraph import RegisterInput, TimingEdge
 from sdf_toolkit.core.values import Number
 
 __all__ = [
+    "Arrivals",
     "ArcKey",
     "Arrival",
     "BidirectSkew",
@@ -54,7 +56,7 @@ __all__ = [
     "Slack",
     "SumConstraint",
     "Timescale",
-    "TimingArcs",
+    "TimingGraph",
     "TimingPortSpec",
     "Values",
     "Waveform",
@@ -63,7 +65,6 @@ __all__ = [
     "emit_sdf",
     "field_values",
     "parse_sdf",
-    "timing_arcs",
 ]
 
 type _Model = (
@@ -108,9 +109,6 @@ type _Model = (
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
 def parse_sdf(text: str, *, standard: str | None, loose_cond: bool) -> SDFFile: ...
-def timing_arcs(
-    sdf: SDFFile, *, base: Sequence[TimingEdge], traverse_registers: bool
-) -> TimingArcs: ...
 def field_values(model: _Model) -> dict[str, object]: ...
 
 type _Entry = (
@@ -145,12 +143,104 @@ type _Entry = (
 )
 
 @final
-class TimingArcs:
-    arcs: Final[tuple[TimingEdge, ...]]
-    register_inputs: Final[tuple[RegisterInput, ...]]
-    register_instances: Final[frozenset[str]]
-    register_data: Final[frozenset[str]]
-    register_clocks: Final[frozenset[str]]
+class Arrivals:
+    def __new__(
+        cls,
+        graph: TimingGraph,
+        seeds: Sequence[tuple[str, Decimal]],
+        *,
+        corner: Corner,
+        edge: EdgeSelect,
+        slowest: bool,
+    ) -> Arrivals: ...
+    def __getnewargs_ex__(
+        self,
+    ) -> tuple[tuple[object, ...], dict[str, object]]: ...
+    def times(self) -> dict[str, Decimal]: ...
+    def transitions(self) -> dict[str, Transition]: ...
+    def order(self) -> tuple[str, ...]: ...
+    def path(self, pin: str) -> list[TimingEdge]: ...
+
+@final
+class TimingGraph:
+    def __new__(
+        cls,
+        *,
+        pins: Sequence[str],
+        arcs: Sequence[TimingEdge],
+        divider: Divider,
+        register_inputs: Sequence[RegisterInput],
+        register_instances: AbstractSet[str],
+        register_data: AbstractSet[str],
+        register_clocks: AbstractSet[str],
+    ) -> TimingGraph: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
+    @staticmethod
+    def build(
+        sdf: SDFFile, *, base: Sequence[TimingEdge], traverse_registers: bool
+    ) -> TimingGraph: ...
+    @property
+    def divider(self) -> Divider: ...
+    def pins(self) -> list[str]: ...
+    def arcs(self) -> list[TimingEdge]: ...
+    def edges(self) -> list[TimingEdge]: ...
+    def successors(self, pin: str) -> list[TimingEdge]: ...
+    def predecessors(self, pin: str) -> list[TimingEdge]: ...
+    def startpoints(self) -> list[str]: ...
+    def endpoints(self) -> list[str]: ...
+    def primary_inputs(self) -> list[str]: ...
+    def primary_outputs(self) -> list[str]: ...
+    def register_inputs(self) -> list[RegisterInput]: ...
+    def within(self, prefix: str) -> TimingGraph: ...
+    def combinational(self) -> TimingGraph: ...
+    def disabled(self, pairs: Sequence[tuple[str, str]]) -> TimingGraph: ...
+    def loops(self) -> tuple[frozenset[str], ...]: ...
+    def nearest_path(
+        self, source: str, targets: Sequence[str], *, reverse: bool
+    ) -> list[str] | None: ...
+    def convergence_pin(self, sources: Sequence[str]) -> str | None: ...
+    def lightest_path(
+        self,
+        source: str,
+        sink: str,
+        weight: Callable[[TimingEdge], Decimal | None],
+    ) -> tuple[Decimal, list[TimingEdge]] | None: ...
+    def find_paths(self, source: str, sink: str) -> list[list[TimingEdge]]: ...
+    def extreme_path(
+        self,
+        source: str,
+        sink: str,
+        *,
+        through: str | None,
+        corner: Corner,
+        edge: EdgeSelect,
+        slowest: bool,
+    ) -> tuple[Decimal, list[TimingEdge]] | None: ...
+    def arrivals(
+        self,
+        seeds: Sequence[tuple[str, Decimal]],
+        *,
+        corner: Corner,
+        edge: EdgeSelect,
+        slowest: bool,
+    ) -> Arrivals: ...
+    def endpoint_pairs(
+        self,
+        *,
+        sources: Sequence[str] | None,
+        sinks: Sequence[str] | None,
+        corner: Corner,
+        edge: EdgeSelect,
+    ) -> list[tuple[str, str, Decimal | None, int]]: ...
+    def register_input_timing(
+        self,
+        source: str,
+        clock: str,
+        register: RegisterInput,
+        *,
+        late: Corner,
+        early: Corner,
+    ) -> tuple[Decimal | None, Decimal | None] | None: ...
 
 @final
 class SDFFile:
