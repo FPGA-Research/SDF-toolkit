@@ -1,6 +1,7 @@
 use super::lower::Failure;
 use super::{ParseError, PositionedError, SyntaxError};
 use crate::repr::python_repr;
+use itertools::Itertools;
 use lalrpop_util::lexer::Token;
 use std::collections::BTreeSet;
 
@@ -131,11 +132,7 @@ fn context(text: &str, at: usize) -> String {
 
 fn syntax(text: &str, at: usize, found: &str, expected: BTreeSet<String>) -> ParseError {
     let (line, column) = line_column(text, at);
-    let listed = expected
-        .iter()
-        .map(|name| python_repr(name))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let listed = expected.iter().map(|name| python_repr(name)).join(", ");
     let message = format!(
         "SDF parsing failed at {line}:{column} - found {found}, expected one of [{listed}]\n{}",
         context(text, at)

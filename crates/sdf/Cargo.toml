@@ -10,6 +10,7 @@ repository.workspace = true
 bigdecimal.workspace = true
 derive_more.workspace = true
 indexmap.workspace = true
+itertools.workspace = true
 lalrpop-util.workspace = true
 petgraph.workspace = true
 strum.workspace = true

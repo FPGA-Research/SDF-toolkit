@@ -3,6 +3,7 @@ use crate::enums::DelayMode;
 use crate::file::{Header, SdfFile};
 use crate::number::format_number;
 use crate::values::{DelayValues, Delval, Values};
+use itertools::Itertools;
 use std::fmt::{self, Write};
 
 const COND_INDENT: &str = "                    ";
@@ -234,12 +235,7 @@ fn write_instance(out: &mut String, entries: &[Entry]) -> fmt::Result {
                 ));
             }
             Entry::PathSetConstraint(e) => {
-                let paths = e
-                    .paths
-                    .iter()
-                    .map(|p| format!("({} {})", p.start, p.end))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let paths = e.paths.iter().map(|p| format!("({} {})", p.start, p.end)).join(" ");
                 constraints.push(format!(
                     "({keyword} {paths} {}{})",
                     format_values(&e.rise),
@@ -257,7 +253,6 @@ fn write_instance(out: &mut String, entries: &[Entry]) -> fmt::Result {
                             "" => "(INSTANCE)".to_owned(),
                             name => format!("(INSTANCE {name})"),
                         })
-                        .collect::<Vec<_>>()
                         .join(" ");
                     format!(" (EXCEPTION {instances})")
                 };
@@ -289,10 +284,9 @@ fn write_instance(out: &mut String, entries: &[Entry]) -> fmt::Result {
                     .edges
                     .iter()
                     .map(|edge| {
-                        let offsets = edge.offsets.iter().map(format_number).collect::<Vec<_>>().join(" ");
+                        let offsets = edge.offsets.iter().map(format_number).join(" ");
                         format!("({} {offsets})", edge.edge)
                     })
-                    .collect::<Vec<_>>()
                     .join(" ");
                 constraints.push(format!("({keyword} {} {} {edges})", e.port, format_number(&e.period)));
             }
@@ -330,7 +324,7 @@ fn spaced_values(values: Option<&Values>) -> String {
 }
 
 fn join_values(values: &[&Values]) -> String {
-    values.iter().map(|v| format_values(v)).collect::<Vec<_>>().join(" ")
+    values.iter().map(|v| format_values(v)).join(" ")
 }
 
 fn format_delval(delval: &Delval) -> String {

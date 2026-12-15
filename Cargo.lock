@@ -595,6 +595,7 @@ dependencies = [
  "bigdecimal",
  "derive_more",
  "indexmap",
+ "itertools",
  "lalrpop",
  "lalrpop-util",
  "petgraph",

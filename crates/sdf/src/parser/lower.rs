@@ -9,6 +9,7 @@ use crate::error::ModelError;
 use crate::file::{Cells, Header, SdfFile};
 use crate::number::{Number, format_whole};
 use crate::values::{DelayValues, Delval, Timescale, Values};
+use itertools::Itertools;
 use std::str::FromStr;
 
 #[derive(Debug, derive_more::From)]
@@ -290,7 +291,6 @@ fn require_one_iopath(options: &ParseOptions, at: usize, keyword: &str, items: &
     let wrapped = items
         .iter()
         .map(|item| item.entry_type().as_ref().to_uppercase())
-        .collect::<Vec<_>>()
         .join(" ");
     Err(Failure::Violation {
         at,
@@ -355,7 +355,6 @@ impl Equation {
                         EqPart::Token(token) => (*token).to_owned(),
                         EqPart::Group(inner) => format!("({inner})"),
                     })
-                    .collect::<Vec<_>>()
                     .join(" "),
             ),
         }

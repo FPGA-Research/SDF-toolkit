@@ -11,6 +11,7 @@ use crate::number::{Number, decimal_str};
 use crate::repr::python_repr;
 use crate::values::RvalueCount;
 use indexmap::IndexSet;
+use itertools::Itertools;
 use petgraph::Direction::{self, Incoming, Outgoing};
 use petgraph::graph::{DiGraph, NodeIndex};
 use std::collections::HashSet;
@@ -75,7 +76,6 @@ fn shown_pairs(pairs: &[(String, String)]) -> String {
         .iter()
         .take(5)
         .map(|(source, sink)| format!("({}, {})", python_repr(source), python_repr(sink)))
-        .collect::<Vec<_>>()
         .join(", ")
 }
 

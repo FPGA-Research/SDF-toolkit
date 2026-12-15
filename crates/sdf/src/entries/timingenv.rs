@@ -3,6 +3,7 @@ use crate::enums::{EdgeType, EntryType};
 use crate::error::ModelError;
 use crate::number::{Number, decimal_str};
 use crate::values::{Values, require_non_negative};
+use itertools::Itertools;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -228,7 +229,7 @@ impl Waveform {
     pub fn new(port: String, period: Number, edges: Vec<WaveformEdge>) -> Result<Self, ModelError> {
         let alternates = edges.windows(2).all(|pair| pair[0].edge != pair[1].edge);
         if edges.is_empty() || edges.len() % 2 == 1 || !alternates {
-            let listed = edges.iter().map(|e| e.edge.to_string()).collect::<Vec<_>>().join(" ");
+            let listed = edges.iter().map(|e| e.edge.to_string()).join(" ");
             return Err(ModelError(format!(
                 "WAVEFORM {port} edges must alternate in posedge and negedge pairs, got [{listed}]"
             )));
@@ -238,7 +239,6 @@ impl Waveform {
             let listed = offsets
                 .iter()
                 .map(|o| format!("Decimal('{}')", decimal_str(o)))
-                .collect::<Vec<_>>()
                 .join(", ");
             return Err(ModelError(format!(
                 "WAVEFORM {port} offsets must increase through the edge list, got [{listed}]"
