@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+annotate-snippets.workspace = true
 bigdecimal.workspace = true
 derive_more.workspace = true
 indexmap.workspace = true

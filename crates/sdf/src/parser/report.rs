@@ -1,14 +1,12 @@
 use super::lower::Failure;
 use super::{ParseError, PositionedError, SyntaxError};
 use crate::repr::python_repr;
+use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
 use itertools::Itertools;
 use lalrpop_util::lexer::Token;
 use std::collections::BTreeSet;
 
 type LalrpopError<'a> = lalrpop_util::ParseError<usize, Token<'a>, Failure>;
-
-const CONTEXT_SPAN: usize = 40;
-const TAB_SIZE: usize = 8;
 
 pub(crate) fn diagnose(text: &str, error: LalrpopError<'_>) -> ParseError {
     match error {
@@ -85,49 +83,22 @@ fn symbol_name(symbol: &str) -> &'static str {
     }
 }
 
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
 fn line_column(text: &str, at: usize) -> (usize, usize) {
-    let before = &text[..at];
-    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    let line = 1 + before.bytes().filter(|b| *b == b'\n').count();
-    (line, 1 + before[line_start..].chars().count())
+    let line = 1 + text[..at].matches('\n').count();
+    (line, 1 + text[line_start(text, at)..at].chars().count())
 }
 
-fn expanded_len(text: &str) -> usize {
-    let mut len = 0;
-    let mut column = 0;
-    for c in text.chars() {
-        match c {
-            '\t' => {
-                let width = TAB_SIZE - column % TAB_SIZE;
-                len += width;
-                column += width;
-            }
-            '\n' | '\r' => {
-                len += 1;
-                column = 0;
-            }
-            _ => {
-                len += 1;
-                column += 1;
-            }
-        }
-    }
-    len
-}
-
-fn context(text: &str, at: usize) -> String {
-    let window_start = text[..at]
-        .char_indices()
-        .rev()
-        .nth(CONTEXT_SPAN - 1)
-        .map_or(0, |(i, _)| i);
-    let before = text[window_start..at].rsplit('\n').next().unwrap_or_default();
-    let window_end = text[at..]
-        .char_indices()
-        .nth(CONTEXT_SPAN)
-        .map_or(text.len(), |(i, _)| at + i);
-    let after = text[at..window_end].split('\n').next().unwrap_or_default();
-    format!("{before}{after}\n{}^\n", " ".repeat(expanded_len(before)))
+/// The line that holds the byte *at*, with its number and a caret under that byte.
+fn context(text: &str, at: usize, number: usize) -> String {
+    let start = line_start(text, at);
+    let line = text[start..].lines().next().unwrap_or_default();
+    let caret = AnnotationKind::Primary.span(at - start..at - start);
+    let snippet = Snippet::source(line).line_start(number).annotation(caret);
+    Renderer::plain().render(&[Group::with_level(Level::ERROR).element(snippet)])
 }
 
 fn syntax(text: &str, at: usize, found: &str, expected: BTreeSet<String>) -> ParseError {
@@ -135,7 +106,7 @@ fn syntax(text: &str, at: usize, found: &str, expected: BTreeSet<String>) -> Par
     let listed = expected.iter().map(|name| python_repr(name)).join(", ");
     let message = format!(
         "SDF parsing failed at {line}:{column} - found {found}, expected one of [{listed}]\n{}",
-        context(text, at)
+        context(text, at, line)
     );
     ParseError::Syntax(SyntaxError {
         line,

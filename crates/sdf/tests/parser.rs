@@ -45,7 +45,7 @@ fn syntax_error_message_shows_the_line_and_a_caret() {
     let error = parse_sdf("(DELAYFILE\n  (DESIGN 3)", &IEEE).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "SDF parsing failed at 2:11 - found '3', expected one of ['QSTRING', 'RPAR']\n  (DESIGN 3)\n          ^\n"
+        "SDF parsing failed at 2:11 - found '3', expected one of ['QSTRING', 'RPAR']\n  |\n2 |   (DESIGN 3)\n  |           ^"
     );
 }
 
