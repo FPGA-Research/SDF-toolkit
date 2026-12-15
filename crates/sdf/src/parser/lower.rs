@@ -1,9 +1,8 @@
 use super::{ParseOptions, SdfStandard};
 use crate::entries::{
-    BidirectSkew, ConstraintPath, Device, Entry, Interconnect, Iopath, Label, NetDelay, PathConstraint, PathPulse,
-    PortDelay, PortSpec, PulseKind, Retain, TimingPortSpec, WaveformEdge,
+    BidirectSkew, Cond, ConstraintPath, DelayCond, Entry, Label, NetDelay, PathConstraint, PathPulse, PortSpec,
+    PulseKind, Retain, TimingPortSpec, WaveformEdge,
 };
-use crate::entries::{Cond, DelayCond};
 use crate::enums::{DelayMode, EdgeType, EntryType, TimeUnit};
 use crate::error::ModelError;
 use crate::file::{Cells, Header, SdfFile};
@@ -175,128 +174,49 @@ pub(crate) fn retain(options: &ParseOptions, at: usize, delvals: Vec<Delval>) ->
     })
 }
 
-enum PendingKind {
-    Iopath {
-        input: PortSpec,
-        output: PortSpec,
-        retain: Vec<Retain>,
-    },
-    Port(PortSpec),
-    Interconnect {
-        source: PortSpec,
-        load: PortSpec,
-    },
-    Device(Option<PortSpec>),
-    NetDelay(String),
-}
-
-pub(crate) struct Pending {
-    kind: PendingKind,
-    delay: DelayValues,
-    cond: Option<DelayCond>,
-}
-
-impl Pending {
-    pub(crate) fn iopath(input: PortSpec, output: &str, retain: Vec<Retain>, delay: DelayValues) -> Self {
-        Self::of(
-            PendingKind::Iopath {
-                input,
-                output: PortSpec::plain(output),
-                retain,
-            },
-            delay,
-        )
-    }
-
-    pub(crate) fn port(port: &str, delay: DelayValues) -> Self {
-        Self::of(PendingKind::Port(PortSpec::plain(port)), delay)
-    }
-
-    pub(crate) fn interconnect(source: &str, load: &str, delay: DelayValues) -> Self {
-        Self::of(
-            PendingKind::Interconnect {
-                source: PortSpec::plain(source),
-                load: PortSpec::plain(load),
-            },
-            delay,
-        )
-    }
-
-    pub(crate) fn device(output: Option<&str>, delay: DelayValues) -> Self {
-        Self::of(PendingKind::Device(output.map(PortSpec::plain)), delay)
-    }
-
-    const fn of(kind: PendingKind, delay: DelayValues) -> Self {
-        Self {
-            kind,
-            delay,
-            cond: None,
-        }
-    }
-
-    const fn entry_type(&self) -> EntryType {
-        match self.kind {
-            PendingKind::Iopath { .. } => EntryType::Iopath,
-            PendingKind::Port(_) => EntryType::Port,
-            PendingKind::Interconnect { .. } => EntryType::Interconnect,
-            PendingKind::Device(_) => EntryType::Device,
-            PendingKind::NetDelay(_) => EntryType::Netdelay,
-        }
-    }
-
-    fn build(self, mode: DelayMode) -> Entry {
-        let Self { kind, delay, cond } = self;
-        match kind {
-            PendingKind::Iopath { input, output, retain } => Entry::Iopath(Iopath {
-                mode,
-                delay,
-                cond,
-                input,
-                output,
-                retain,
-            }),
-            PendingKind::Port(port) => Entry::Port(PortDelay {
-                mode,
-                delay,
-                cond,
-                port,
-            }),
-            PendingKind::Interconnect { source, load } => Entry::Interconnect(Interconnect {
-                mode,
-                delay,
-                cond,
-                source,
-                load,
-            }),
-            PendingKind::Device(output) => Entry::Device(Device {
-                mode,
-                delay,
-                cond,
-                output,
-            }),
-            PendingKind::NetDelay(net) => Entry::NetDelay(NetDelay { mode, delay, cond, net }),
-        }
+fn delay_meta(entry: &mut Entry) -> (&mut DelayMode, &mut Option<DelayCond>) {
+    match entry {
+        Entry::Iopath(e) => (&mut e.mode, &mut e.cond),
+        Entry::Port(e) => (&mut e.mode, &mut e.cond),
+        Entry::Interconnect(e) => (&mut e.mode, &mut e.cond),
+        Entry::Device(e) => (&mut e.mode, &mut e.cond),
+        Entry::NetDelay(e) => (&mut e.mode, &mut e.cond),
+        _ => unreachable!("PlainDelay only builds delay entries"),
     }
 }
 
-pub(crate) fn netdelay(options: &ParseOptions, at: usize, net: &str, delay: DelayValues) -> Result<Pending, Failure> {
+pub(crate) fn netdelay(options: &ParseOptions, at: usize, net: &str, delay: DelayValues) -> Result<Entry, Failure> {
     require(options, at, "NETDELAY", SdfStandard::Ieee1497)?;
-    Ok(Pending::of(PendingKind::NetDelay(net.to_owned()), delay))
+    Ok(Entry::NetDelay(NetDelay {
+        mode: DelayMode::Absolute,
+        delay,
+        cond: None,
+        net: net.to_owned(),
+    }))
 }
 
-fn require_one_iopath(options: &ParseOptions, at: usize, keyword: &str, items: &[Pending]) -> Result<(), Failure> {
-    if options.loose_cond || matches!(items, [only] if only.entry_type() == EntryType::Iopath) {
-        return Ok(());
+fn wrap_cond(
+    options: &ParseOptions,
+    at: usize,
+    keyword: &str,
+    cond: DelayCond,
+    mut items: Vec<Entry>,
+) -> Result<Vec<Entry>, Failure> {
+    if !options.loose_cond && !matches!(items.as_slice(), [only] if only.entry_type() == EntryType::Iopath) {
+        let wrapped = items
+            .iter()
+            .map(|item| item.entry_type().as_ref().to_uppercase())
+            .join(" ");
+        return Err(Failure::Violation {
+            at,
+            problem: format!("{keyword} wraps {wrapped}, but OVI SDF 3.0 and IEEE 1497 both let it wrap one IOPATH"),
+            switch: "--loose-cond (loose_cond=True)".to_owned(),
+        });
     }
-    let wrapped = items
-        .iter()
-        .map(|item| item.entry_type().as_ref().to_uppercase())
-        .join(" ");
-    Err(Failure::Violation {
-        at,
-        problem: format!("{keyword} wraps {wrapped}, but OVI SDF 3.0 and IEEE 1497 both let it wrap one IOPATH"),
-        switch: "--loose-cond (loose_cond=True)".to_owned(),
-    })
+    for item in &mut items {
+        *delay_meta(item).1 = Some(cond.clone());
+    }
+    Ok(items)
 }
 
 pub(crate) fn cond_delay(
@@ -304,33 +224,27 @@ pub(crate) fn cond_delay(
     at: usize,
     name: Option<String>,
     equation: Equation,
-    items: Vec<Pending>,
-) -> Result<Vec<Pending>, Failure> {
-    let cond = Cond {
+    items: Vec<Entry>,
+) -> Result<Vec<Entry>, Failure> {
+    let cond = DelayCond::Cond(Cond {
         equation: equation.unwrapped(),
         name,
-    };
-    require_one_iopath(options, at, "COND", &items)?;
-    Ok(with_cond(items, &DelayCond::Cond(cond)))
+    });
+    wrap_cond(options, at, "COND", cond, items)
 }
 
-pub(crate) fn condelse_delay(options: &ParseOptions, at: usize, items: Vec<Pending>) -> Result<Vec<Pending>, Failure> {
-    require_one_iopath(options, at, "CONDELSE", &items)?;
-    Ok(with_cond(items, &DelayCond::Else))
+pub(crate) fn condelse_delay(options: &ParseOptions, at: usize, items: Vec<Entry>) -> Result<Vec<Entry>, Failure> {
+    wrap_cond(options, at, "CONDELSE", DelayCond::Else, items)
 }
 
-fn with_cond(items: Vec<Pending>, cond: &DelayCond) -> Vec<Pending> {
-    items
-        .into_iter()
-        .map(|item| Pending {
-            cond: Some(cond.clone()),
-            ..item
+pub(crate) fn finalise(defs: Vec<Vec<Entry>>, mode: DelayMode) -> Vec<Entry> {
+    defs.into_iter()
+        .flatten()
+        .map(|mut entry| {
+            *delay_meta(&mut entry).0 = mode;
+            entry
         })
         .collect()
-}
-
-pub(crate) fn finalise(defs: Vec<Vec<Pending>>, mode: DelayMode) -> Vec<Entry> {
-    defs.into_iter().flatten().map(|pending| pending.build(mode)).collect()
 }
 
 pub(crate) enum EqPart<'a> {

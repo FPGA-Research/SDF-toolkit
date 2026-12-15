@@ -1,10 +1,10 @@
-use crate::entries::{Cond, CondPairCheck, CondPairKind, ConstraintPath, EdgeEnv, EdgeEnvKind, Entry, LimitCheck, LimitCheckKind, NoChange, OnePortCheck, OnePortKind, PathSetConstraint, PathSetKind, PeriodConstraint, PortSpec, PulseKind, Retain, Skew, SkewConstraint, Slack, TimingPortSpec, Waveform, WaveformEdge};
+use crate::entries::{Cond, CondPairCheck, CondPairKind, ConstraintPath, Device, EdgeEnv, EdgeEnvKind, Entry, Interconnect, Iopath, LimitCheck, LimitCheckKind, NoChange, OnePortCheck, OnePortKind, PathSetConstraint, PathSetKind, PeriodConstraint, PortDelay, PortSpec, PulseKind, Retain, Skew, SkewConstraint, Slack, TimingPortSpec, Waveform, WaveformEdge};
 use crate::enums::{DelayMode, Divider, EdgeType};
 use crate::file::{Header, SdfFile};
 use crate::number::Number;
 use crate::values::{DelayValues, Delval, PulseLimits, Values};
 use super::ParseOptions;
-use super::lower::{self, CellBlock, EqPart, Equation, Failure, Item, Pending};
+use super::lower::{self, CellBlock, EqPart, Equation, Failure, Item};
 
 grammar<'options>(options: &'options ParseOptions);
 
@@ -95,17 +95,17 @@ DelType: Vec<Entry> = {
 
 PulseBody: lower::PulseBody<'input> = <path:(Ident Ident)?> <reject:ParenRvalue> <error:ParenRvalue?> => (path, reject, error);
 
-DelayDef: Vec<Pending> = {
+DelayDef: Vec<Entry> = {
     PlainDelay => vec![<>],
     "(" <at:@L> "COND" <name:QString?> <eq:Equation> <items:PlainDelay+> ")" =>? Ok(lower::cond_delay(options, at, name, eq, items)?),
     "(" <at:@L> "CONDELSE" <items:PlainDelay+> ")" =>? Ok(lower::condelse_delay(options, at, items)?),
 };
 
-PlainDelay: Pending = {
-    "(" "IOPATH" <source:PortSpecA> <output:IdentNF> <retain:Retain*> <delay:DelvalList> ")" => Pending::iopath(source, output, retain, delay),
-    "(" "PORT" <port:Ident> <delay:DelvalList> ")" => Pending::port(port, delay),
-    "(" "INTERCONNECT" <source:Ident> <load:Ident> <delay:DelvalList> ")" => Pending::interconnect(source, load, delay),
-    "(" "DEVICE" <output:IdentNF?> <delay:DelvalList> ")" => Pending::device(output, delay),
+PlainDelay: Entry = {
+    "(" "IOPATH" <source:PortSpecA> <output:IdentNF> <retain:Retain*> <delay:DelvalList> ")" => Entry::Iopath(Iopath { mode: DelayMode::Absolute, delay, cond: None, input: source, output: PortSpec::plain(output), retain }),
+    "(" "PORT" <port:Ident> <delay:DelvalList> ")" => Entry::Port(PortDelay { mode: DelayMode::Absolute, delay, cond: None, port: PortSpec::plain(port) }),
+    "(" "INTERCONNECT" <source:Ident> <load:Ident> <delay:DelvalList> ")" => Entry::Interconnect(Interconnect { mode: DelayMode::Absolute, delay, cond: None, source: PortSpec::plain(source), load: PortSpec::plain(load) }),
+    "(" "DEVICE" <output:IdentNF?> <delay:DelvalList> ")" => Entry::Device(Device { mode: DelayMode::Absolute, delay, cond: None, output: output.map(PortSpec::plain) }),
     "(" <at:@L> "NETDELAY" <net:Ident> <delay:DelvalList> ")" =>? Ok(lower::netdelay(options, at, net, delay)?),
 };
 
