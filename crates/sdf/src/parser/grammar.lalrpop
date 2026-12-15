@@ -5,7 +5,7 @@ use crate::file::{Header, SdfFile};
 use crate::number::Number;
 use crate::values::{DelayValues, Delval, PulseLimits, Values};
 use super::ParseOptions;
-use super::lark::Terminal;
+use super::terminal::Terminal;
 use super::lexer::Tok;
 use super::lower::{self, CellBlock, EqPart, Equation, Failure, Item, Pending};
 

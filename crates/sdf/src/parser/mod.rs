@@ -1,7 +1,7 @@
-mod lark;
 mod lexer;
 mod lower;
 mod report;
+mod terminal;
 
 lalrpop_util::lalrpop_mod!(
     #[allow(unused_imports)]
@@ -92,7 +92,7 @@ impl ParseOptions {
     }
 }
 
-/// A syntax error at a 1-based line and column, with the Lark terminal names expected there.
+/// A syntax error at a 1-based line and column, with the names of the terminals expected there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyntaxError {
     pub line: usize,

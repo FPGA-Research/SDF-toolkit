@@ -1,7 +1,7 @@
 use super::ParseOptions;
 use super::SdfStandard;
-use super::lark::{self, Scanned, TermSet, Terminal};
 use super::lower::Failure;
+use super::terminal::{self, Scanned, TermSet, Terminal};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +125,7 @@ pub(crate) struct Lexer<'a> {
 }
 
 fn word<'a>(lexeme: &'a str) -> Tok<'a> {
-    let float = lark::float_len(lexeme);
+    let float = terminal::float_len(lexeme);
     if float == lexeme.len() {
         return match lexeme {
             "01" | "10" => Tok::EdgeNum(lexeme),
@@ -146,7 +146,7 @@ fn word<'a>(lexeme: &'a str) -> Tok<'a> {
 }
 
 fn number(lexeme: &str) -> Tok<'_> {
-    if lark::string_len(lexeme) == lexeme.len() {
+    if terminal::string_len(lexeme) == lexeme.len() {
         word(lexeme)
     } else {
         Tok::Num(lexeme)
@@ -179,7 +179,7 @@ impl<'a> Lexer<'a> {
         }
         let lexed = match self.mode {
             Mode::Normal => None,
-            Mode::AfterTimescale => Some(lark::float_len(rest))
+            Mode::AfterTimescale => Some(terminal::float_len(rest))
                 .filter(|len| *len > 0)
                 .map(|len| (number(&rest[..len]), len)),
             Mode::Operand(_) => Self::operand(rest),
@@ -215,7 +215,7 @@ impl<'a> Lexer<'a> {
             b':' => return (Tok::Colon, 1),
             b'*' => return (Tok::Asterisk, 1),
             b'"' => {
-                let len = lark::qstring_len(rest);
+                let len = terminal::qstring_len(rest);
                 return if len > 0 {
                     (Tok::QString(&rest[..len]), len)
                 } else {
@@ -224,8 +224,8 @@ impl<'a> Lexer<'a> {
             }
             _ => {}
         }
-        let string = lark::string_len(rest);
-        let float = lark::float_len(rest);
+        let string = terminal::string_len(rest);
+        let float = terminal::float_len(rest);
         if float > string {
             (Tok::Num(&rest[..float]), float)
         } else if string > 0 {
@@ -253,15 +253,15 @@ impl<'a> Lexer<'a> {
             b'"' => return None,
             _ => {}
         }
-        let scalar = lark::scalar_constant_len(rest);
+        let scalar = terminal::scalar_constant_len(rest);
         if scalar > 0 {
             return Some((Tok::Scalar(&rest[..scalar]), scalar));
         }
-        let eqnumber = lark::eqnumber_len(rest);
+        let eqnumber = terminal::eqnumber_len(rest);
         if eqnumber > 0 {
             return Some((Tok::EqNum(&rest[..eqnumber]), eqnumber));
         }
-        let string = lark::string_len(rest);
+        let string = terminal::string_len(rest);
         if string > 0 {
             return Some((word(&rest[..string]), string));
         }
@@ -274,7 +274,7 @@ impl<'a> Lexer<'a> {
             b')' => return Some((Tok::RPar, 1)),
             _ => {}
         }
-        let string = lark::string_len(rest);
+        let string = terminal::string_len(rest);
         match &rest[..string] {
             "" => Self::operator_in(rest, TermSet::BINARY.without(Terminal::Slash)),
             "/" => Some((Tok::Op(Terminal::Slash, "/"), 1)),
@@ -417,7 +417,7 @@ impl<'a> Iterator for Lexer<'a> {
             self.pos = self.text.len();
             return Some(Err(self.escaped_quote_violation(at)));
         }
-        let start = lark::skip_ignored(self.text, self.pos);
+        let start = terminal::skip_ignored(self.text, self.pos);
         if start == self.text.len() {
             self.pos = start;
             if self.ended {

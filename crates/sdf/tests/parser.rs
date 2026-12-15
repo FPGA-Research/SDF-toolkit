@@ -38,7 +38,7 @@ fn syntax_error_names_position_and_expected_terminals(
 }
 
 #[test]
-fn syntax_error_message_matches_lark() {
+fn syntax_error_message_shows_the_line_and_a_caret() {
     let error = parse_sdf("(DELAYFILE\n  (DESIGN 3)", &IEEE).unwrap_err();
     assert_eq!(
         error.to_string(),

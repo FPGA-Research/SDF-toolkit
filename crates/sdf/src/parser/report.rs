@@ -1,6 +1,6 @@
-use super::lark::{self, Scanned, TermSet, Terminal};
 use super::lexer::{Overrides, Tok};
 use super::lower::Failure;
+use super::terminal::{self, Scanned, TermSet, Terminal};
 use super::{ParseError, PositionedError, SyntaxError};
 use crate::repr::python_repr;
 
@@ -36,12 +36,12 @@ pub(crate) fn diagnose(text: &str, overrides: &Overrides, lexer: &LexerState, er
         LalrpopError::UnrecognizedToken {
             token: (_, Tok::End, _),
             expected,
-        } => end_of_input(lark_expected(&expected)),
+        } => end_of_input(expected_terminals(&expected)),
         LalrpopError::UnrecognizedToken {
             token: (start, _, end),
             expected,
         } => {
-            let parser_expected = lark_expected(&expected);
+            let parser_expected = expected_terminals(&expected);
             at_token(
                 text,
                 overrides,
@@ -61,13 +61,13 @@ fn at_token(
     lexed_in: TermSet,
     parser_expected: TermSet,
 ) -> Diagnosis {
-    match lark::scan(text, start, lexed_in) {
+    match terminal::scan(text, start, lexed_in) {
         Some(scanned) if scanned.len == end - start || overrides.contains(scanned.start) => {
             Diagnosis::Fail(syntax(text, start, &Found::Token(scanned), parser_expected))
         }
         Some(scanned) => Diagnosis::Relex(scanned),
         None => {
-            let found = lark::scan(text, start, TermSet::all()).map_or_else(
+            let found = terminal::scan(text, start, TermSet::all()).map_or_else(
                 || Found::Char(text[start..].chars().next().expect("a token starts before the end")),
                 Found::Token,
             );
@@ -76,7 +76,7 @@ fn at_token(
     }
 }
 
-fn lark_expected(expected: &[String]) -> TermSet {
+fn expected_terminals(expected: &[String]) -> TermSet {
     let names: Vec<&str> = expected.iter().map(|name| name.trim_matches('"')).collect();
     let has = |name: &str| names.contains(&name);
     let identifier = has("Word");
@@ -92,7 +92,7 @@ fn lark_expected(expected: &[String]) -> TermSet {
             other => match Terminal::from_name(other) {
                 Some(keyword) if identifier && keyword.is_keyword() => set,
                 Some(terminal) => set.with(terminal),
-                None => unreachable!("grammar terminal {other} has no Lark name"),
+                None => unreachable!("grammar terminal {other} is not in the terminal table"),
             },
         };
     }
