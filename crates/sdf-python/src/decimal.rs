@@ -23,10 +23,6 @@ pub fn opt_decimal<'py>(py: Python<'py>, number: Option<&Number>) -> PyResult<Op
     number.map(|n| decimal(py, n)).transpose()
 }
 
-pub fn decimal_repr(number: Option<&Number>) -> String {
-    number.map_or_else(|| "None".to_owned(), |n| format!("Decimal('{}')", decimal_str(n)))
-}
-
 fn finite(value: &Bound<'_, PyAny>, text: &Bound<'_, PyString>) -> PyResult<Number> {
     match Number::from_str(text.to_str()?) {
         Ok(number) => Ok(number),

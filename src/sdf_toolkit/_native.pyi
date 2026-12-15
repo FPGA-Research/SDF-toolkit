@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from decimal import Decimal
-from typing import Any, ClassVar, Final, final
+from typing import Any, ClassVar, Final, final, type_check_only
 
 from sdf_toolkit.core.enums import (
     Corner,
@@ -68,42 +68,15 @@ __all__ = [
 ]
 
 type _Model = (
-    Cond
+    _Entry
+    | Cond
     | CondElse
     | PortSpec
     | TimingPortSpec
     | Retain
     | ArcKey
-    | Iopath
-    | Port
-    | Interconnect
-    | Device
-    | NetDelay
-    | PathPulse
-    | PathPulsePercent
-    | Setup
-    | Hold
-    | Recovery
-    | Removal
-    | SetupHold
-    | Recrem
-    | Skew
-    | BidirectSkew
-    | NoChange
-    | Width
-    | Period
-    | PathConstraint
     | ConstraintPath
-    | SumConstraint
-    | DiffConstraint
-    | PeriodConstraint
-    | SkewConstraint
-    | Arrival
-    | Departure
-    | Slack
     | WaveformEdge
-    | Waveform
-    | Label
     | SDFHeader
 )
 
@@ -141,6 +114,12 @@ type _Entry = (
     | Waveform
     | Label
 )
+
+@type_check_only
+class _Frozen:
+    def __eq__(self, other: object, /) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __getnewargs_ex__(self) -> tuple[tuple[object, ...], dict[str, object]]: ...
 
 @final
 class Arrivals:
@@ -265,7 +244,7 @@ class SDFFile:
     def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Timescale:
+class Timescale(_Frozen):
     __match_args__: Final = ("value", "unit")
     def __new__(cls, value: Number, unit: TimeUnit) -> Timescale: ...
     @classmethod
@@ -277,11 +256,9 @@ class Timescale:
     @property
     def femtoseconds(self) -> int: ...
     def replace(self, *, value: Number = ..., unit: TimeUnit = ...) -> Timescale: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
 
 @final
-class Values:
+class Values(_Frozen):
     __match_args__: Final = ("min", "typ", "max")
     def __new__(
         cls,
@@ -314,11 +291,9 @@ class Values:
         typ: Number | None = ...,
         max: Number | None = ...,  # noqa: A002
     ) -> Values: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
 
 @final
-class PulseLimits:
+class PulseLimits(_Frozen):
     __match_args__: Final = ("reject", "error")
     def __new__(cls, reject: Values, error: Values | None = None) -> PulseLimits: ...
     @property
@@ -330,11 +305,9 @@ class PulseLimits:
     def replace(
         self, *, reject: Values = ..., error: Values | None = ...
     ) -> PulseLimits: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
 
 @final
-class DelayValues:
+class DelayValues(_Frozen):
     __match_args__: Final = ("rvalues", "limits")
     def __new__(
         cls,
@@ -370,11 +343,9 @@ class DelayValues:
         rvalues: Sequence[Values] = ...,
         limits: Sequence[PulseLimits | None] | None = ...,
     ) -> DelayValues: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
 
 @final
-class Cond:
+class Cond(_Frozen):
     __match_args__: Final = ("equation", "name")
     def __new__(
         cls,
@@ -391,23 +362,17 @@ class Cond:
         equation: str = ...,
         name: str | None = ...,
     ) -> Cond: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class CondElse:
+class CondElse(_Frozen):
     __match_args__: Final = ()
     def __new__(
         cls,
     ) -> CondElse: ...
     def replace(self) -> CondElse: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class PortSpec:
+class PortSpec(_Frozen):
     __match_args__: Final = ("port", "edge")
     def __new__(
         cls,
@@ -424,12 +389,9 @@ class PortSpec:
         port: str = ...,
         edge: EdgeType | None = ...,
     ) -> PortSpec: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class TimingPortSpec:
+class TimingPortSpec(_Frozen):
     __match_args__: Final = ("port", "edge", "cond")
     def __new__(
         cls,
@@ -450,12 +412,9 @@ class TimingPortSpec:
         edge: EdgeType | None = ...,
         cond: Cond | None = ...,
     ) -> TimingPortSpec: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Retain:
+class Retain(_Frozen):
     __match_args__: Final = ("delay",)
     def __new__(
         cls,
@@ -469,12 +428,9 @@ class Retain:
         *,
         delay: DelayValues = ...,
     ) -> Retain: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class ArcKey:
+class ArcKey(_Frozen):
     __match_args__: Final = ("type", "pins", "cond", "mode", "scond", "ccond", "name")
     def __new__(
         cls,
@@ -511,12 +467,9 @@ class ArcKey:
         ccond: Cond | None = ...,
         name: str | None = ...,
     ) -> ArcKey: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Iopath:
+class Iopath(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -555,12 +508,9 @@ class Iopath:
         output: PortSpec = ...,
         retain: Sequence[Retain] = ...,
     ) -> Iopath: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Port:
+class Port(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -591,12 +541,9 @@ class Port:
         cond: Cond | CondElse | None = ...,
         port: PortSpec = ...,
     ) -> Port: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Interconnect:
+class Interconnect(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -631,12 +578,9 @@ class Interconnect:
         source: PortSpec = ...,
         load: PortSpec = ...,
     ) -> Interconnect: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Device:
+class Device(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -667,12 +611,9 @@ class Device:
         cond: Cond | CondElse | None = ...,
         output: PortSpec | None = ...,
     ) -> Device: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class NetDelay:
+class NetDelay(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -703,12 +644,9 @@ class NetDelay:
         cond: Cond | CondElse | None = ...,
         net: str = ...,
     ) -> NetDelay: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class PathPulse:
+class PathPulse(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -735,12 +673,9 @@ class PathPulse:
         reject: Values = ...,
         error: Values | None = ...,
     ) -> PathPulse: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class PathPulsePercent:
+class PathPulsePercent(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -767,12 +702,9 @@ class PathPulsePercent:
         reject: Values = ...,
         error: Values | None = ...,
     ) -> PathPulsePercent: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Setup:
+class Setup(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -799,12 +731,9 @@ class Setup:
         reference: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Setup: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Hold:
+class Hold(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -831,12 +760,9 @@ class Hold:
         reference: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Hold: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Recovery:
+class Recovery(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -863,12 +789,9 @@ class Recovery:
         reference: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Recovery: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Removal:
+class Removal(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -895,12 +818,9 @@ class Removal:
         reference: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Removal: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class SetupHold:
+class SetupHold(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -939,12 +859,9 @@ class SetupHold:
         setup: Values = ...,
         hold: Values = ...,
     ) -> SetupHold: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Recrem:
+class Recrem(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -983,12 +900,9 @@ class Recrem:
         recovery: Values = ...,
         removal: Values = ...,
     ) -> Recrem: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Skew:
+class Skew(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1015,12 +929,9 @@ class Skew:
         check: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Skew: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class BidirectSkew:
+class BidirectSkew(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1051,12 +962,9 @@ class BidirectSkew:
         first_limit: Values = ...,
         second_limit: Values = ...,
     ) -> BidirectSkew: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class NoChange:
+class NoChange(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1087,12 +995,9 @@ class NoChange:
         setup: Values = ...,
         hold: Values = ...,
     ) -> NoChange: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Width:
+class Width(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1115,12 +1020,9 @@ class Width:
         port: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Width: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Period:
+class Period(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1143,12 +1045,9 @@ class Period:
         port: TimingPortSpec = ...,
         limit: Values = ...,
     ) -> Period: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class PathConstraint:
+class PathConstraint(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1177,12 +1076,9 @@ class PathConstraint:
         fall: Values = ...,
         name: str | None = ...,
     ) -> PathConstraint: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class ConstraintPath:
+class ConstraintPath(_Frozen):
     __match_args__: Final = ()
     def __new__(
         cls,
@@ -1200,12 +1096,9 @@ class ConstraintPath:
         start: str = ...,
         end: str = ...,
     ) -> ConstraintPath: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class SumConstraint:
+class SumConstraint(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1232,12 +1125,9 @@ class SumConstraint:
         rise: Values = ...,
         fall: Values | None = ...,
     ) -> SumConstraint: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class DiffConstraint:
+class DiffConstraint(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1264,12 +1154,9 @@ class DiffConstraint:
         rise: Values = ...,
         fall: Values | None = ...,
     ) -> DiffConstraint: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class PeriodConstraint:
+class PeriodConstraint(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1296,12 +1183,9 @@ class PeriodConstraint:
         limit: Values = ...,
         exception: Sequence[str] = ...,
     ) -> PeriodConstraint: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class SkewConstraint:
+class SkewConstraint(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1324,12 +1208,9 @@ class SkewConstraint:
         port: PortSpec = ...,
         limit: Values = ...,
     ) -> SkewConstraint: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Arrival:
+class Arrival(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1368,12 +1249,9 @@ class Arrival:
         latest_fall: Values = ...,
         reference: PortSpec | None = ...,
     ) -> Arrival: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Departure:
+class Departure(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1412,12 +1290,9 @@ class Departure:
         latest_fall: Values = ...,
         reference: PortSpec | None = ...,
     ) -> Departure: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Slack:
+class Slack(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1456,12 +1331,9 @@ class Slack:
         fall_hold: Values = ...,
         period: Number | None = ...,
     ) -> Slack: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class WaveformEdge:
+class WaveformEdge(_Frozen):
     __match_args__: Final = ("edge", "offsets")
     def __new__(
         cls,
@@ -1478,12 +1350,9 @@ class WaveformEdge:
         edge: EdgeType = ...,
         offsets: Sequence[Number] = ...,
     ) -> WaveformEdge: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Waveform:
+class Waveform(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1510,12 +1379,9 @@ class Waveform:
         period: Number = ...,
         edges: Sequence[WaveformEdge] = ...,
     ) -> Waveform: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class Label:
+class Label(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     def __new__(
@@ -1540,12 +1406,9 @@ class Label:
         mode: DelayMode = ...,
         delay: DelayValues = ...,
     ) -> Label: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...
 
 @final
-class SDFHeader:
+class SDFHeader(_Frozen):
     __match_args__: Final = (
         "sdfversion",
         "design",
@@ -1620,6 +1483,3 @@ class SDFHeader:
         temperature: str | None = ...,
         timescale: Timescale | None = ...,
     ) -> SDFHeader: ...
-    def __eq__(self, other: object, /) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, object]]: ...

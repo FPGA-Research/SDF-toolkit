@@ -1,11 +1,14 @@
 use crate::decimal::decimal;
 use crate::enums::member;
-use crate::values::{PyDelayValues, PyTimescale, PyValues};
+use crate::values::{PyDelayValues, PyPulseLimits, PyTimescale, PyValues};
 use pyo3::prelude::*;
 use pyo3::pyclass::boolean_struct::True;
 use pyo3::types::{PyDict, PyString, PyTuple};
 use pyo3::{PyClass, PyClassInitializer};
-use sdf::{DelayMode, DelayValues, Divider, EdgeType, EntryType, Number, Timescale, Values};
+use sdf::{
+    DelayMode, DelayValues, Divider, EdgeType, EntryType, Number, PulseLimits, TimeUnit, Timescale, TimescaleValue,
+    Values,
+};
 
 pub type Fields<'py> = Vec<(&'static str, Bound<'py, PyAny>)>;
 
@@ -60,6 +63,18 @@ impl ToPy for Values {
     }
 }
 
+impl ToPy for PulseLimits {
+    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        new_object(py, PyPulseLimits(self.clone()))
+    }
+}
+
+impl ToPy for TimescaleValue {
+    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        Ok(self.get().into_pyobject(py)?.into_any())
+    }
+}
+
 impl ToPy for DelayValues {
     fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         new_object(py, PyDelayValues(self.clone()))
@@ -82,7 +97,7 @@ macro_rules! enum_to_py {
     };
 }
 
-enum_to_py!(EdgeType, DelayMode, EntryType, Divider);
+enum_to_py!(EdgeType, DelayMode, EntryType, Divider, TimeUnit);
 
 pub trait Model: PyClass<Frozen = True> + Sync {
     fn fields<'py>(&self, py: Python<'py>) -> PyResult<Fields<'py>>;
@@ -112,9 +127,17 @@ pub fn repr<T: Model>(slf: &Bound<'_, T>) -> PyResult<String> {
     dataclass_repr(<T as PyClass>::NAME, slf.get().fields(slf.py())?)
 }
 
-pub fn newargs<'py, T: Model>(slf: &Bound<'py, T>) -> PyResult<(Bound<'py, PyTuple>, Bound<'py, PyDict>)> {
+pub fn newargs<'py, T: Model>(
+    slf: &Bound<'py, T>,
+    positional: bool,
+) -> PyResult<(Bound<'py, PyTuple>, Bound<'py, PyDict>)> {
     let py = slf.py();
-    Ok((PyTuple::empty(py), kwargs(py, slf.get().fields(py)?)?))
+    let fields = slf.get().fields(py)?;
+    if positional {
+        let values = fields.into_iter().map(|(_, value)| value).collect::<Vec<_>>();
+        return Ok((PyTuple::new(py, values)?, PyDict::new(py)));
+    }
+    Ok((PyTuple::empty(py), kwargs(py, fields)?))
 }
 
 pub fn replaced<'py, T: Model>(
@@ -134,6 +157,15 @@ macro_rules! match_args {
     };
     (; $($field:ident),*) => {
         Vec::<&'static str>::new()
+    };
+}
+
+macro_rules! is_positional {
+    (positional) => {
+        true
+    };
+    () => {
+        false
     };
 }
 
@@ -188,7 +220,7 @@ macro_rules! model {
             fn __getnewargs_ex__<'py>(
                 slf: &pyo3::Bound<'py, Self>,
             ) -> pyo3::PyResult<(pyo3::Bound<'py, pyo3::types::PyTuple>, pyo3::Bound<'py, pyo3::types::PyDict>)> {
-                $crate::model::newargs(slf)
+                $crate::model::newargs(slf, is_positional!($($positional)?))
             }
 
             /// Return a copy with the given fields replaced, checked as the constructor checks them.
