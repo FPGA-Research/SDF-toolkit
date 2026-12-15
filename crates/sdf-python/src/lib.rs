@@ -124,6 +124,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<values::PyPulseLimits>()?;
     module.add_class::<values::PyDelayValues>()?;
     module.add_function(wrap_pyfunction!(field_values, module)?)?;
+    module.add_function(wrap_pyfunction!(decimal::format_number, module)?)?;
     module.add_class::<sdffile::PySDFFile>()?;
     macro_rules! add_classes {
         ($($class:ty),*) => {

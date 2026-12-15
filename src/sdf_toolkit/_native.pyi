@@ -64,6 +64,7 @@ __all__ = [
     "Width",
     "emit_sdf",
     "field_values",
+    "format_number",
     "parse_sdf",
 ]
 
@@ -82,6 +83,7 @@ type _Model = (
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
 def parse_sdf(text: str, *, standard: str | None, loose_cond: bool) -> SDFFile: ...
+def format_number(value: Decimal) -> str: ...
 def field_values(model: _Model) -> dict[str, object]: ...
 
 type _Entry = (

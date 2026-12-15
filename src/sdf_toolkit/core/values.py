@@ -16,6 +16,7 @@ corner instead of reading a field whose meaning depends on the rvalue count.
 
 from decimal import Decimal
 
+from sdf_toolkit import _native
 from sdf_toolkit._native import DelayValues as DelayValues
 from sdf_toolkit._native import PulseLimits as PulseLimits
 from sdf_toolkit._native import Timescale as Timescale
@@ -73,15 +74,6 @@ def to_decimal(value: Number) -> Decimal:
             raise TypeError(msg)
 
 
-def _optional_decimal(value: Number | None) -> Decimal | None:
-    return None if value is None else to_decimal(value)
-
-
-# Python's float repr switches to exponent form outside these decimal-point
-# positions, and format_number follows it so written files keep their text.
-_REPR_FIXED_POINTS = range(-3, 17)
-
-
 def format_number(value: Decimal) -> str:
     """Write *value* as Python writes the float of the same value.
 
@@ -101,26 +93,7 @@ def format_number(value: Decimal) -> str:
     >>> format_number(Decimal("0.12345678901234567890"))
     '0.1234567890123456789'
     """
-    if not value.is_finite():
-        return repr(float(value))
-    sign, digit_tuple, special = value.as_tuple()
-    exponent = int(special)
-    digits = "".join(map(str, digit_tuple)).rstrip("0")
-    if not digits:
-        return "-0.0" if sign else "0.0"
-    exponent += len(digit_tuple) - len(digits)
-    point = len(digits) + exponent
-    if point in _REPR_FIXED_POINTS:
-        if point <= 0:
-            text = f"0.{'0' * -point}{digits}"
-        elif point >= len(digits):
-            text = f"{digits}{'0' * (point - len(digits))}.0"
-        else:
-            text = f"{digits[:point]}.{digits[point:]}"
-    else:
-        mantissa = digits[0] if len(digits) == 1 else f"{digits[0]}.{digits[1:]}"
-        text = f"{mantissa}e{point - 1:+03d}"
-    return f"-{text}" if sign else text
+    return _native.format_number(value) if value.is_finite() else repr(float(value))
 
 
 def format_whole(value: Decimal) -> str:
@@ -143,26 +116,3 @@ DEFAULT_TIMESCALE = Timescale(value=1, unit=TimeUnit.NS)
 
 DEFAULT_TOLERANCE = Decimal("1e-9")
 """Default absolute tolerance of the ``approx_eq`` methods and of diff."""
-
-
-def _require_non_negative(owner: object, field: str, values: Values | None) -> None:
-    """Reject a negative corner in a field the grammar types ``value``.
-
-    OVI SDF 3.0 p.3-28 and p.4-7 let an ``rvalue`` be negative but limit a
-    ``value`` to zero or positive.
-
-    Raises
-    ------
-    SDFModelError
-        If any present corner of *values* is below zero.
-    """
-    if values is None:
-        return
-    corners = (values.min, values.typ, values.max)
-    if any(v is not None and v < 0 for v in corners):
-        triple = ":".join("" if v is None else format_whole(v) for v in corners)
-        msg = (
-            f"{owner} {field} ({triple}) is negative, but SDF types it as a value, "
-            "which is zero or positive"
-        )
-        raise SDFModelError(msg)

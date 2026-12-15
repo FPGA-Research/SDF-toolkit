@@ -58,3 +58,9 @@ pub fn to_number(value: &Bound<'_, PyAny>) -> PyResult<Number> {
 pub fn opt_number(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Number>> {
     value.map(to_number).transpose()
 }
+
+/// Write a finite number as Python writes the float of the same value.
+#[pyfunction]
+pub fn format_number(value: &Bound<'_, PyAny>) -> PyResult<String> {
+    Ok(sdf::number::format_number(&to_number(value)?))
+}
