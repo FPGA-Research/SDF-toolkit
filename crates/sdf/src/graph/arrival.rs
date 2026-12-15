@@ -4,6 +4,7 @@ use crate::enums::{Corner, EdgeSelect, Transition};
 use crate::number::Number;
 use crate::values::{DelayValues, RvalueCount, Values};
 use bigdecimal::num_bigint::BigUint;
+use petgraph::visit::EdgeRef;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use strum::IntoEnumIterator;
@@ -171,11 +172,11 @@ impl TimingGraph {
             let Some(Arrival { time, .. }) = &done[position] else {
                 continue;
             };
-            for link in self.outgoing.of(pin) {
-                let Some(sink) = cone.position(link.pin).filter(|&sink| sink > position) else {
+            for edge in self.links.edges(pin) {
+                let Some(sink) = cone.position(edge.target()).filter(|&sink| sink > position) else {
                     continue;
                 };
-                let Some(delay) = transition_delay(&self.arc(link.arc).delay, transition, corner) else {
+                let Some(delay) = transition_delay(&self.arc(*edge.weight()).delay, transition, corner) else {
                     continue;
                 };
                 let candidate = time.add(delay);
@@ -183,11 +184,11 @@ impl TimingGraph {
                 match held {
                     Some(held) if !extreme.prefers(&candidate, &held.time) => continue,
                     Some(_) => {}
-                    None => reached.push(link.pin),
+                    None => reached.push(edge.target()),
                 }
                 *held = Some(Arrival {
                     time: candidate,
-                    through: Some(link.arc),
+                    through: Some(*edge.weight()),
                 });
             }
         }
@@ -304,7 +305,7 @@ impl TimingGraph {
         counts[cone.position(source).expect("a source is in its own cone")] = BigUint::from(1_u8);
         for (position, &pin) in cone.order.iter().enumerate() {
             let (done, ahead) = counts.split_at_mut(position + 1);
-            for sink in self.outgoing.of(pin).iter().filter_map(|link| cone.position(link.pin)) {
+            for sink in self.links.neighbors(pin).filter_map(|child| cone.position(child)) {
                 ahead[sink - position - 1] += &done[position];
             }
         }
@@ -362,7 +363,7 @@ impl TimingGraph {
             Ok(order) => {
                 let mut positions = vec![0; order.len()];
                 for (position, &pin) in order.iter().enumerate() {
-                    positions[pin as usize] = id(position);
+                    positions[pin.index()] = id(position);
                 }
                 for &source in &sources {
                     interrupted()?;

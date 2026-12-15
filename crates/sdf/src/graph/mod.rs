@@ -11,10 +11,12 @@ use crate::number::{Number, decimal_str};
 use crate::repr::python_repr;
 use crate::values::RvalueCount;
 use indexmap::IndexSet;
+use petgraph::Direction::{self, Incoming, Outgoing};
+use petgraph::graph::{DiGraph, NodeIndex};
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
-pub type PinId = u32;
+pub type PinId = NodeIndex;
 /// Index of an arc among the arcs of the graph every derived graph shares.
 pub type ArcId = u32;
 
@@ -77,50 +79,8 @@ fn shown_pairs(pairs: &[(String, String)]) -> String {
         .join(", ")
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Link {
-    pin: PinId,
-    arc: ArcId,
-}
-
-/// The links of each pin, those to one neighbour side by side in the order the neighbours first appear.
-#[derive(Clone, Debug)]
-struct Adjacency {
-    starts: Vec<u32>,
-    links: Vec<Link>,
-}
-
-impl Adjacency {
-    fn new(pins: usize, arcs: impl Iterator<Item = (PinId, Link)> + Clone) -> Self {
-        let mut starts = vec![0; pins + 1];
-        for (pin, _) in arcs.clone() {
-            starts[pin as usize + 1] += 1;
-        }
-        for i in 0..pins {
-            starts[i + 1] += starts[i];
-        }
-        let mut next = starts.clone();
-        let mut links = vec![Link { pin: 0, arc: 0 }; starts[pins] as usize];
-        for (pin, link) in arcs {
-            links[next[pin as usize] as usize] = link;
-            next[pin as usize] += 1;
-        }
-        let mut first_seen = vec![0; pins];
-        for pin in 0..pins {
-            let own = &mut links[starts[pin] as usize..starts[pin + 1] as usize];
-            for (i, link) in own.iter().enumerate().rev() {
-                first_seen[link.pin as usize] = i;
-            }
-            own.sort_by_key(|link| first_seen[link.pin as usize]);
-        }
-        Self { starts, links }
-    }
-
-    fn of(&self, pin: PinId) -> &[Link] {
-        let pin = pin as usize;
-        &self.links[self.starts[pin] as usize..self.starts[pin + 1] as usize]
-    }
-}
+/// One edge for each arc, so that the edges of a pin come in the order the graph holds its arcs.
+type Links = DiGraph<(), ArcId>;
 
 #[derive(Debug, Default)]
 struct Registers {
@@ -136,8 +96,7 @@ pub struct TimingGraph {
     pins: Arc<IndexSet<String>>,
     pool: Arc<Vec<TimingArc>>,
     arcs: Vec<ArcId>,
-    outgoing: Adjacency,
-    incoming: Adjacency,
+    links: Links,
     registers: Arc<Registers>,
     register_inputs: Vec<RegisterInput>,
     times_x: bool,
@@ -188,24 +147,7 @@ impl TimingGraph {
         registers: Arc<Registers>,
         register_inputs: Vec<RegisterInput>,
     ) -> Self {
-        let index = |pin: &String| id(pins.get_index_of(pin).expect("the graph holds the pins of its arcs"));
-        let ends: Vec<(PinId, PinId, ArcId)> = arcs
-            .iter()
-            .map(|&arc| {
-                let TimingArc { source, sink, .. } = &pool[arc as usize];
-                (index(source), index(sink), arc)
-            })
-            .collect();
-        let outgoing = Adjacency::new(
-            pins.len(),
-            ends.iter()
-                .map(|&(source, sink, arc)| (source, Link { pin: sink, arc })),
-        );
-        let incoming = Adjacency::new(
-            pins.len(),
-            ends.iter()
-                .map(|&(source, sink, arc)| (sink, Link { pin: source, arc })),
-        );
+        let links = link(&pins, &pool, &arcs);
         let times_x = arcs
             .iter()
             .any(|&arc| pool[arc as usize].delay.count() == RvalueCount::Twelve);
@@ -214,8 +156,7 @@ impl TimingGraph {
             pins,
             pool,
             arcs,
-            outgoing,
-            incoming,
+            links,
             registers,
             register_inputs,
             times_x,
@@ -286,7 +227,7 @@ impl TimingGraph {
 
     fn joins(&self, (source, sink): &(String, String)) -> bool {
         match (self.pins.get_index_of(source), self.pins.get_index_of(sink)) {
-            (Some(source), Some(sink)) => self.outgoing.of(id(source)).iter().any(|l| l.pin == id(sink)),
+            (Some(source), Some(sink)) => self.links.contains_edge(PinId::new(source), PinId::new(sink)),
             _ => false,
         }
     }
@@ -300,18 +241,14 @@ impl TimingGraph {
     }
 
     pub fn name(&self, pin: PinId) -> &str {
-        &self.pins[pin as usize]
+        &self.pins[pin.index()]
     }
 
     fn pin(&self, name: &str) -> Result<PinId, SearchError> {
         self.pins
             .get_index_of(name)
-            .map(id)
+            .map(PinId::new)
             .ok_or_else(|| SearchError::UnknownPin { pin: name.to_owned() })
-    }
-
-    fn pin_ids(&self) -> std::ops::Range<PinId> {
-        0..id(self.pins.len())
     }
 
     pub fn arc(&self, arc: ArcId) -> &TimingArc {
@@ -330,30 +267,30 @@ impl TimingGraph {
 
     /// The arcs source pin by source pin.
     pub fn edges(&self) -> impl Iterator<Item = ArcId> {
-        self.outgoing.links.iter().map(|link| link.arc)
+        let pins = self.links.node_indices();
+        pins.flat_map(|pin| self.links.edges(pin)).map(|edge| *edge.weight())
     }
 
     pub fn successors(&self, pin: &str) -> Result<Vec<ArcId>, SearchError> {
-        self.linked(&self.outgoing, pin)
+        self.linked(pin, Outgoing)
     }
 
     pub fn predecessors(&self, pin: &str) -> Result<Vec<ArcId>, SearchError> {
-        self.linked(&self.incoming, pin)
+        self.linked(pin, Incoming)
     }
 
-    fn linked(&self, adjacency: &Adjacency, pin: &str) -> Result<Vec<ArcId>, SearchError> {
-        Ok(adjacency.of(self.pin(pin)?).iter().map(|link| link.arc).collect())
+    fn linked(&self, pin: &str, direction: Direction) -> Result<Vec<ArcId>, SearchError> {
+        let edges = self.links.edges_directed(self.pin(pin)?, direction);
+        Ok(edges.map(|edge| *edge.weight()).collect())
     }
 
-    fn unlinked<'a>(&'a self, adjacency: &'a Adjacency) -> impl Iterator<Item = &'a str> {
-        self.pin_ids()
-            .filter(|&pin| adjacency.of(pin).is_empty())
-            .map(|pin| self.name(pin))
+    fn unlinked(&self, direction: Direction) -> impl Iterator<Item = &str> {
+        self.links.externals(direction).map(|pin| self.name(pin))
     }
 
-    fn ends<'a>(&'a self, adjacency: &'a Adjacency, register_pins: &'a IndexSet<String>) -> Vec<&'a str> {
+    fn ends<'a>(&'a self, direction: Direction, register_pins: &'a IndexSet<String>) -> Vec<&'a str> {
         let mut ends: Vec<&str> = self
-            .unlinked(adjacency)
+            .unlinked(direction)
             .chain(
                 register_pins
                     .iter()
@@ -368,20 +305,20 @@ impl TimingGraph {
 
     /// The pins no arc enters and the register clock pins, by name.
     pub fn startpoints(&self) -> Vec<&str> {
-        self.ends(&self.incoming, &self.registers.clocks)
+        self.ends(Incoming, &self.registers.clocks)
     }
 
     /// The pins no arc leaves and the register data pins, by name.
     pub fn endpoints(&self) -> Vec<&str> {
-        self.ends(&self.outgoing, &self.registers.data)
+        self.ends(Outgoing, &self.registers.data)
     }
 
     pub fn primary_inputs(&self) -> Vec<&str> {
-        self.unlinked(&self.incoming).filter(|p| self.is_top_level(p)).collect()
+        self.unlinked(Incoming).filter(|p| self.is_top_level(p)).collect()
     }
 
     pub fn primary_outputs(&self) -> Vec<&str> {
-        self.unlinked(&self.outgoing).filter(|p| self.is_top_level(p)).collect()
+        self.unlinked(Outgoing).filter(|p| self.is_top_level(p)).collect()
     }
 
     fn is_top_level(&self, pin: &str) -> bool {
@@ -403,6 +340,29 @@ impl TimingGraph {
     pub fn register_clocks(&self) -> &IndexSet<String> {
         &self.registers.clocks
     }
+}
+
+/// Join the pins pair by pair as the pairs first appear, last pair first as petgraph lists the newest edge first.
+fn link(pins: &IndexSet<String>, pool: &[TimingArc], arcs: &[ArcId]) -> Links {
+    let index = |pin: &String| PinId::new(pins.get_index_of(pin).expect("the graph holds the pins of its arcs"));
+    let mut pairs = IndexSet::with_capacity(arcs.len());
+    let mut paired: Vec<(usize, ArcId)> = arcs
+        .iter()
+        .map(|&arc| {
+            let TimingArc { source, sink, .. } = &pool[arc as usize];
+            (pairs.insert_full((index(source), index(sink))).0, arc)
+        })
+        .collect();
+    paired.sort_by_key(|&(pair, _)| pair);
+    let mut links = Links::with_capacity(pins.len(), arcs.len());
+    for _ in pins {
+        links.add_node(());
+    }
+    for (pair, arc) in paired.into_iter().rev() {
+        let (source, sink) = pairs[pair];
+        links.add_edge(source, sink, arc);
+    }
+    links
 }
 
 fn is_setup(arc: &TimingArc) -> bool {

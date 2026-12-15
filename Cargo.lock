@@ -572,6 +572,7 @@ dependencies = [
  "indexmap",
  "lalrpop",
  "lalrpop-util",
+ "petgraph",
  "rstest",
  "strum",
  "thiserror",

@@ -1,7 +1,13 @@
-use super::{Adjacency, ArcId, LoopPlace, PinId, SearchError, TimingGraph, id};
+use super::{ArcId, Links, LoopPlace, PinId, SearchError, TimingGraph, id};
 use crate::number::Number;
+use indexmap::IndexSet;
+use petgraph::Direction::Incoming;
+use petgraph::algo::{dijkstra, kosaraju_scc};
+use petgraph::visit::{Bfs, Dfs, EdgeRef, IntoNeighbors, IntoNeighborsDirected, NodeFiltered, Reversed, Visitable};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+type PinSet = <Links as Visitable>::Map;
 
 const OUTSIDE: u32 = u32::MAX;
 
@@ -16,13 +22,13 @@ impl Cone {
     fn new(order: Vec<PinId>, pins: usize) -> Self {
         let mut positions = vec![OUTSIDE; pins];
         for (position, &pin) in order.iter().enumerate() {
-            positions[pin as usize] = id(position);
+            positions[pin.index()] = id(position);
         }
         Self { order, positions }
     }
 
     pub fn position(&self, pin: PinId) -> Option<usize> {
-        let position = self.positions[pin as usize];
+        let position = self.positions[pin.index()];
         (position != OUTSIDE).then_some(position as usize)
     }
 }
@@ -30,50 +36,64 @@ impl Cone {
 /// A path as the sum of its arc weights and its arcs.
 pub type WeighedPath = (Number, Vec<ArcId>);
 
-impl TimingGraph {
-    /// Pins reached from *starts* inside *region*, *starts* included, in breadth-first order.
-    fn reached(&self, adjacency: &Adjacency, starts: &[PinId], region: Option<&[bool]>) -> (Vec<PinId>, Vec<bool>) {
-        let mut seen = vec![false; self.pins.len()];
-        for &start in starts {
-            seen[start as usize] = true;
-        }
-        let mut order = starts.to_vec();
-        let mut next = 0;
-        while let Some(&pin) = order.get(next) {
-            next += 1;
-            for link in adjacency.of(pin) {
-                let neighbour = link.pin as usize;
-                if !seen[neighbour] && region.is_none_or(|region| region[neighbour]) {
-                    seen[neighbour] = true;
-                    order.push(link.pin);
-                }
-            }
-        }
-        (order, seen)
-    }
+/// The pins reached from *starts*, *starts* included.
+fn reached<G>(graph: G, starts: &[PinId]) -> PinSet
+where
+    G: IntoNeighbors<NodeId = PinId> + Visitable<NodeId = PinId, Map = PinSet>,
+{
+    let mut search = Dfs::from_parts(starts.to_vec(), graph.visit_map());
+    while search.next(graph).is_some() {}
+    search.discovered
+}
 
-    /// Order the pins of *region* generation by generation from the pins of *first* no arc enters.
-    fn generations(&self, pins: &[PinId], region: &[bool], first: &[PinId]) -> Result<Vec<PinId>, Vec<String>> {
-        let mut waiting = vec![0_u32; self.pins.len()];
-        for &pin in pins {
-            let entering = self.incoming.of(pin).iter().filter(|l| region[l.pin as usize]);
-            waiting[pin as usize] = id(entering.count());
+/// The first pin of *targets* a breadth-first search from *source* meets, with the pins that led to it.
+fn nearest<G>(graph: G, source: PinId, targets: &HashSet<PinId>) -> Option<Vec<PinId>>
+where
+    G: IntoNeighborsDirected<NodeId = PinId> + Visitable<NodeId = PinId, Map = PinSet>,
+{
+    let mut search = Bfs::new(graph, source);
+    let mut met = IndexSet::new();
+    while let Some(pin) = search.next(graph) {
+        let (place, _) = met.insert_full(pin);
+        if targets.contains(&pin) {
+            let discoverer = |&place: &usize| {
+                let entering = graph.neighbors_directed(met[place], Incoming);
+                entering
+                    .filter_map(|pin| met.get_index_of(&pin))
+                    .min()
+                    .filter(|&before| before < place)
+            };
+            let mut path: Vec<PinId> = std::iter::successors(Some(place), discoverer)
+                .map(|place| met[place])
+                .collect();
+            path.reverse();
+            return Some(path);
         }
-        let mut order: Vec<PinId> = first.iter().copied().filter(|&p| waiting[p as usize] == 0).collect();
+    }
+    None
+}
+
+impl TimingGraph {
+    /// Order the pins of *region* generation by generation from the pins of *first* no arc enters.
+    fn generations(&self, region: &PinSet, first: &[PinId]) -> Result<Vec<PinId>, Vec<String>> {
+        let mut waiting = vec![0_u32; self.pins.len()];
+        for pin in region.ones() {
+            let entering = self.links.neighbors_directed(PinId::new(pin), Incoming);
+            waiting[pin] = id(entering.filter(|source| region.contains(source.index())).count());
+        }
+        let mut order: Vec<PinId> = first.iter().copied().filter(|pin| waiting[pin.index()] == 0).collect();
         let mut next = 0;
         while let Some(&pin) = order.get(next) {
             next += 1;
-            for link in self.outgoing.of(pin) {
-                let child = link.pin as usize;
-                if region[child] {
-                    waiting[child] -= 1;
-                    if waiting[child] == 0 {
-                        order.push(link.pin);
-                    }
+            for child in self.links.neighbors(pin).filter(|child| region.contains(child.index())) {
+                let waiting = &mut waiting[child.index()];
+                *waiting -= 1;
+                if *waiting == 0 {
+                    order.push(child);
                 }
             }
         }
-        if order.len() == pins.len() {
+        if order.len() == region.count_ones(..) {
             Ok(order)
         } else {
             Err(self
@@ -83,31 +103,28 @@ impl TimingGraph {
     }
 
     /// Return the pins of the first cycle a depth-first search of *region* closes, in arc order.
-    fn cycle(&self, region: &[bool]) -> Option<Vec<String>> {
-        let mut seen = vec![false; self.pins.len()];
-        let mut on_path = vec![false; self.pins.len()];
-        for root in self.pin_ids() {
-            if seen[root as usize] || !region[root as usize] {
+    fn cycle(&self, region: &PinSet) -> Option<Vec<String>> {
+        let mut seen = self.links.visit_map();
+        let mut on_path = self.links.visit_map();
+        for root in region.ones() {
+            if seen.put(root) {
                 continue;
             }
-            seen[root as usize] = true;
-            on_path[root as usize] = true;
-            let mut path = vec![(root, self.outgoing.of(root).iter())];
-            while let Some((pin, links)) = path.last_mut() {
-                let Some(link) = links.next() else {
-                    on_path[*pin as usize] = false;
+            on_path.insert(root);
+            let mut path = vec![(PinId::new(root), self.links.neighbors(PinId::new(root)))];
+            while let Some((pin, children)) = path.last_mut() {
+                let Some(child) = children.next() else {
+                    on_path.remove(pin.index());
                     path.pop();
                     continue;
                 };
-                let child = link.pin as usize;
-                if on_path[child] {
-                    let cycle = path.iter().map(|(pin, _)| *pin).skip_while(|&pin| pin != link.pin);
+                if on_path.contains(child.index()) {
+                    let cycle = path.iter().map(|&(pin, _)| pin).skip_while(|&pin| pin != child);
                     return Some(cycle.map(|pin| self.name(pin).to_owned()).collect());
                 }
-                if region[child] && !seen[child] {
-                    seen[child] = true;
-                    on_path[child] = true;
-                    path.push((link.pin, self.outgoing.of(link.pin).iter()));
+                if region.contains(child.index()) && !seen.put(child.index()) {
+                    on_path.insert(child.index());
+                    path.push((child, self.links.neighbors(child)));
                 }
             }
         }
@@ -119,13 +136,13 @@ impl TimingGraph {
         if source == sink {
             return Ok(Some(Cone::new(vec![source], self.pins.len())));
         }
-        let (_, downstream) = self.reached(&self.outgoing, &[source], None);
-        if !downstream[sink as usize] {
+        let mut region = reached(&self.links, &[source]);
+        if !region.contains(sink.index()) {
             return Ok(None);
         }
-        let (pins, region) = self.reached(&self.incoming, &[sink], Some(&downstream));
+        region.intersect_with(&reached(Reversed(&self.links), &[sink]));
         let order = self
-            .generations(&pins, &region, &[source])
+            .generations(&region, &[source])
             .map_err(|cycle| SearchError::Loop {
                 cycle,
                 place: LoopPlace::Between {
@@ -138,19 +155,17 @@ impl TimingGraph {
 
     /// Order the distinct pins *seeds* and every pin downstream of them.
     pub(super) fn cone_below(&self, seeds: &[PinId]) -> Result<Cone, SearchError> {
-        let (pins, region) = self.reached(&self.outgoing, seeds, None);
-        let order = self
-            .generations(&pins, &region, seeds)
-            .map_err(|cycle| SearchError::Loop {
-                cycle,
-                place: LoopPlace::Downstream { seeds: seeds.len() },
-            })?;
+        let region = reached(&self.links, seeds);
+        let order = self.generations(&region, seeds).map_err(|cycle| SearchError::Loop {
+            cycle,
+            place: LoopPlace::Downstream { seeds: seeds.len() },
+        })?;
         Ok(Cone::new(order, self.pins.len()))
     }
 
     pub(super) fn topological_order(&self) -> Result<Vec<PinId>, SearchError> {
-        let pins: Vec<PinId> = self.pin_ids().collect();
-        self.generations(&pins, &vec![true; pins.len()], &pins)
+        let pins: Vec<PinId> = self.links.node_indices().collect();
+        self.generations(&pins.iter().map(|pin| pin.index()).collect(), &pins)
             .map_err(|cycle| SearchError::Loop {
                 cycle,
                 place: LoopPlace::WholeGraph,
@@ -159,13 +174,13 @@ impl TimingGraph {
 
     /// The pins downstream of *source*, itself first, following *positions* of a topological order.
     pub(super) fn cone_in_order(&self, source: PinId, positions: &[u32]) -> Cone {
-        let (mut pins, _) = self.reached(&self.outgoing, &[source], None);
-        pins.sort_unstable_by_key(|&pin| positions[pin as usize]);
+        let mut pins: Vec<PinId> = reached(&self.links, &[source]).ones().map(PinId::new).collect();
+        pins.sort_unstable_by_key(|pin| positions[pin.index()]);
         Cone::new(pins, self.pins.len())
     }
 
     pub(super) fn reaches(&self, source: PinId, sink: PinId) -> bool {
-        self.reached(&self.outgoing, &[source], None).1[sink as usize]
+        reached(&self.links, &[source]).contains(sink.index())
     }
 
     /// Fewest-arc path from *source* to the nearest target, or None if none is reached.
@@ -176,175 +191,72 @@ impl TimingGraph {
         reverse: bool,
     ) -> Result<Option<Vec<&str>>, SearchError> {
         let source = self.pin(source)?;
-        let mut goal = vec![false; self.pins.len()];
-        for target in targets {
-            goal[self.pin(target)? as usize] = true;
-        }
-        if targets.is_empty() {
+        let goal = targets
+            .iter()
+            .map(|target| self.pin(target))
+            .collect::<Result<HashSet<_>, _>>()?;
+        if goal.is_empty() {
             return Err(SearchError::NoTargets);
         }
-        let adjacency = if reverse { &self.incoming } else { &self.outgoing };
-        let mut parents = vec![None; self.pins.len()];
-        parents[source as usize] = Some(source);
-        let mut queue = VecDeque::from([source]);
-        let mut found = goal[source as usize].then_some(source);
-        'search: while found.is_none() {
-            let Some(pin) = queue.pop_front() else {
-                return Ok(None);
-            };
-            for link in adjacency.of(pin) {
-                if parents[link.pin as usize].is_some() {
-                    continue;
-                }
-                parents[link.pin as usize] = Some(pin);
-                if goal[link.pin as usize] {
-                    found = Some(link.pin);
-                    break 'search;
-                }
-                queue.push_back(link.pin);
-            }
-        }
-        let mut path: Vec<PinId> =
-            std::iter::successors(found, |&pin| parents[pin as usize].filter(|&parent| parent != pin)).collect();
-        path.reverse();
-        Ok(Some(path.into_iter().map(|pin| self.name(pin)).collect()))
-    }
-
-    /// Number of arcs on the fewest-arc path from *source* to each pin it reaches.
-    fn hops(&self, source: PinId) -> Vec<Option<u32>> {
-        let mut hops = vec![None; self.pins.len()];
-        hops[source as usize] = Some(0);
-        let mut queue = VecDeque::from([(source, 0)]);
-        while let Some((pin, distance)) = queue.pop_front() {
-            for link in self.outgoing.of(pin) {
-                let hop = &mut hops[link.pin as usize];
-                if hop.is_none() {
-                    *hop = Some(distance + 1);
-                    queue.push_back((link.pin, distance + 1));
-                }
-            }
-        }
-        hops
+        let path = if reverse {
+            nearest(Reversed(&self.links), source, &goal)
+        } else {
+            nearest(&self.links, source, &goal)
+        };
+        Ok(path.map(|path| path.into_iter().map(|pin| self.name(pin)).collect()))
     }
 
     /// The earliest pin every one of *sources* reaches, as the Python API defines it.
     pub fn convergence_pin(&self, sources: &[String]) -> Result<Option<&str>, SearchError> {
-        if sources.is_empty() {
-            return Err(SearchError::NoSources);
+        let mut hops = Vec::with_capacity(sources.len());
+        for source in sources {
+            hops.push(dijkstra(&self.links, self.pin(source)?, None, |_| 1_u32));
         }
-        let sources = sources.iter().map(|s| self.pin(s)).collect::<Result<Vec<_>, _>>()?;
-        let mut farthest: Vec<Option<u32>> = vec![Some(0); self.pins.len()];
-        for &source in &sources {
-            for (farthest, hops) in farthest.iter_mut().zip(self.hops(source)) {
-                *farthest = farthest.zip(hops).map(|(a, b)| a.max(b));
-            }
-        }
-        let region: Vec<bool> = farthest.iter().map(Option::is_some).collect();
-        let mut component = vec![OUTSIDE; self.pins.len()];
-        let components = self.components(&region);
-        for (index, members) in components.iter().enumerate() {
-            for &pin in members {
-                component[pin as usize] = id(index);
-            }
-        }
-        let mut entered = vec![false; components.len()];
-        for pin in self.pin_ids().filter(|&pin| region[pin as usize]) {
-            for link in self.outgoing.of(pin) {
-                let into = component[link.pin as usize];
-                if into != component[pin as usize] {
-                    entered[into as usize] = true;
-                }
-            }
-        }
-        let candidates: Vec<(u32, PinId)> = self
-            .pin_ids()
-            .filter_map(|pin| farthest[pin as usize].map(|cost| (cost, pin)))
-            .filter(|&(_, pin)| !entered[component[pin as usize] as usize])
-            .collect();
-        let fewest = candidates.iter().map(|&(cost, _)| cost).min();
-        let tied: Vec<PinId> = candidates
+        let farthest = hops
             .into_iter()
-            .filter(|&(cost, _)| Some(cost) == fewest)
-            .map(|(_, pin)| pin)
-            .collect();
-        if let [only] = tied.as_slice() {
+            .reduce(|mut farthest, hops| {
+                farthest.retain(|pin, most| {
+                    hops.get(pin).is_some_and(|&count| {
+                        *most = count.max(*most);
+                        true
+                    })
+                });
+                farthest
+            })
+            .ok_or(SearchError::NoSources)?;
+        let shared = NodeFiltered::from_fn(&self.links, |pin| farthest.contains_key(&pin));
+        let mut earliest = Vec::new();
+        for component in kosaraju_scc(&shared) {
+            let members: HashSet<PinId> = component.iter().copied().collect();
+            let mut entering = component
+                .iter()
+                .flat_map(|&pin| shared.neighbors_directed(pin, Incoming));
+            if entering.all(|pin| members.contains(&pin)) {
+                earliest.extend(component);
+            }
+        }
+        let fewest = earliest.iter().map(|pin| farthest[pin]).min();
+        earliest.retain(|pin| Some(farthest[pin]) == fewest);
+        if let [only] = earliest.as_slice() {
             return Ok(Some(self.name(*only)));
         }
-        Ok(tied
+        let names = earliest
             .into_iter()
-            .map(|pin| {
-                (
-                    Reverse(self.reached(&self.outgoing, &[pin], None).0.len()),
-                    self.name(pin),
-                )
-            })
-            .min()
-            .map(|(_, name)| name))
+            .map(|pin| (Reverse(reached(&self.links, &[pin]).count_ones(..)), self.name(pin)));
+        Ok(names.min().map(|(_, name)| name))
     }
 
-    /// Strongly connected components of *region* by Tarjan's algorithm, each as its root completes.
-    fn components(&self, region: &[bool]) -> Vec<Vec<PinId>> {
-        let pins = self.pins.len();
-        let mut visited = vec![OUTSIDE; pins];
-        let mut low = vec![0_u32; pins];
-        let mut open = vec![false; pins];
-        let mut stack = Vec::new();
-        let mut components = Vec::new();
-        let mut count = 0;
-        for root in self.pin_ids() {
-            if !region[root as usize] || visited[root as usize] != OUTSIDE {
-                continue;
-            }
-            let mut path = vec![(root, 0)];
-            while let Some(&mut (pin, ref mut next)) = path.last_mut() {
-                let p = pin as usize;
-                if *next == 0 {
-                    visited[p] = count;
-                    low[p] = count;
-                    count += 1;
-                    open[p] = true;
-                    stack.push(pin);
-                }
-                if let Some(link) = self.outgoing.of(pin).get(*next) {
-                    *next += 1;
-                    let child = link.pin as usize;
-                    if !region[child] {
-                        continue;
-                    }
-                    if visited[child] == OUTSIDE {
-                        path.push((link.pin, 0));
-                    } else if open[child] {
-                        low[p] = low[p].min(visited[child]);
-                    }
-                    continue;
-                }
-                path.pop();
-                if let Some(&(parent, _)) = path.last() {
-                    low[parent as usize] = low[parent as usize].min(low[p]);
-                }
-                if low[p] == visited[p] {
-                    let start = stack
-                        .iter()
-                        .rposition(|&s| s == pin)
-                        .expect("an open pin is on the stack");
-                    let members = stack.split_off(start);
-                    for &member in &members {
-                        open[member as usize] = false;
-                    }
-                    components.push(members);
-                }
-            }
-        }
-        components
-    }
-
-    /// The pins of each strongly connected component with a cycle.
+    /// The pins of each strongly connected component with a cycle, in the order the graph holds its pins.
     pub fn loops(&self) -> Vec<Vec<&str>> {
-        let loops_to_itself = |pin: PinId| self.outgoing.of(pin).iter().any(|link| link.pin == pin);
-        self.components(&vec![true; self.pins.len()])
+        let mut loops = kosaraju_scc(&self.links);
+        loops.retain(|pins| pins.len() > 1 || self.links.contains_edge(pins[0], pins[0]));
+        for pins in &mut loops {
+            pins.sort_unstable();
+        }
+        loops.sort_unstable();
+        loops
             .into_iter()
-            .filter(|members| members.len() > 1 || loops_to_itself(members[0]))
-            .map(|members| members.into_iter().map(|pin| self.name(pin)).collect())
+            .map(|pins| pins.into_iter().map(|pin| self.name(pin)).collect())
             .collect()
     }
 
@@ -360,26 +272,25 @@ impl TimingGraph {
         if source == sink {
             return Ok(Vec::new());
         }
-        let (_, leads_to_sink) = self.reached(&self.incoming, &[sink], None);
+        let leads_to_sink = reached(Reversed(&self.links), &[sink]);
         let mut paths = Vec::new();
-        let mut on_path = vec![false; self.pins.len()];
-        on_path[source as usize] = true;
+        let mut on_path = HashSet::from([source]);
         let mut arcs = Vec::new();
-        let mut stack = vec![(source, self.outgoing.of(source).iter())];
-        while let Some((pin, links)) = stack.last_mut() {
+        let mut stack = vec![(source, self.links.edges(source))];
+        while let Some((pin, edges)) = stack.last_mut() {
             interrupted()?;
-            let Some(link) = links.next() else {
-                on_path[*pin as usize] = false;
+            let Some(edge) = edges.next() else {
+                on_path.remove(pin);
                 stack.pop();
                 arcs.pop();
                 continue;
             };
-            if link.pin == sink {
-                paths.push(arcs.iter().copied().chain([link.arc]).collect());
-            } else if leads_to_sink[link.pin as usize] && !on_path[link.pin as usize] {
-                on_path[link.pin as usize] = true;
-                arcs.push(link.arc);
-                stack.push((link.pin, self.outgoing.of(link.pin).iter()));
+            let child = edge.target();
+            if child == sink {
+                paths.push(arcs.iter().copied().chain([*edge.weight()]).collect());
+            } else if leads_to_sink.contains(child.index()) && on_path.insert(child) {
+                arcs.push(*edge.weight());
+                stack.push((child, self.links.edges(child)));
             }
         }
         Ok(paths)
@@ -394,71 +305,47 @@ impl TimingGraph {
     ) -> Result<Option<WeighedPath>, E> {
         let source = self.pin(source)?;
         let sink = self.pin(sink)?;
-        let mut settled = vec![false; self.pins.len()];
-        let mut nearest: Vec<Option<Number>> = vec![None; self.pins.len()];
-        let mut through: Vec<Option<(PinId, ArcId, Number)>> = vec![None; self.pins.len()];
+        let mut settled = self.links.visit_map();
+        let mut entered: HashMap<PinId, (Number, PinId, ArcId)> = HashMap::new();
         let mut pushed = 0_u64;
         let mut fringe = BinaryHeap::from([Reverse((Number::zero(), pushed, source))]);
         while let Some(Reverse((distance, _, pin))) = fringe.pop() {
             if pin == sink {
-                break;
+                let mut arcs = Vec::new();
+                let mut pin = sink;
+                while pin != source {
+                    let (_, previous, arc) = &entered[&pin];
+                    arcs.push(*arc);
+                    pin = *previous;
+                }
+                arcs.reverse();
+                return Ok(Some((distance, arcs)));
             }
-            if std::mem::replace(&mut settled[pin as usize], true) {
+            if settled.put(pin.index()) {
                 continue;
             }
-            for parallel in self.outgoing.of(pin).chunk_by(|a, b| a.pin == b.pin) {
-                let Some((value, arc)) = self.lightest_arc(parallel.iter().map(|link| link.arc), &mut weight)? else {
+            for edge in self.links.edges(pin) {
+                let (child, arc) = (edge.target(), *edge.weight());
+                let Some(value) = weight(arc)? else {
                     continue;
                 };
-                let child = parallel[0].pin;
+                if value.is_negative() {
+                    return Err(SearchError::NegativeWeight {
+                        source_pin: self.name(pin).to_owned(),
+                        sink_pin: self.name(child).to_owned(),
+                        weight: value,
+                    }
+                    .into());
+                }
                 let total = distance.add(&value);
-                let held = &mut nearest[child as usize];
-                if settled[child as usize] || held.as_ref().is_some_and(|held| total >= *held) {
+                if settled.contains(child.index()) || entered.get(&child).is_some_and(|(held, ..)| total >= *held) {
                     continue;
                 }
-                *held = Some(total.clone());
-                through[child as usize] = Some((pin, arc, value));
+                entered.insert(child, (total.clone(), pin, arc));
                 pushed += 1;
                 fringe.push(Reverse((total, pushed, child)));
             }
         }
-        if source != sink && through[sink as usize].is_none() {
-            return Ok(None);
-        }
-        let mut steps = Vec::new();
-        let mut pin = sink;
-        while pin != source {
-            let (previous, arc, value) = through[pin as usize].take().expect("a reached pin has an arc into it");
-            steps.push((arc, value));
-            pin = previous;
-        }
-        steps.reverse();
-        let total = steps.iter().fold(Number::zero(), |total, (_, value)| total.add(value));
-        Ok(Some((total, steps.into_iter().map(|(arc, _)| arc).collect())))
-    }
-
-    fn lightest_arc<E: From<SearchError>>(
-        &self,
-        arcs: impl Iterator<Item = ArcId>,
-        weight: &mut impl FnMut(ArcId) -> Result<Option<Number>, E>,
-    ) -> Result<Option<(Number, ArcId)>, E> {
-        let mut best: Option<(Number, ArcId)> = None;
-        for arc in arcs {
-            let Some(value) = weight(arc)? else {
-                continue;
-            };
-            if value.is_negative() {
-                return Err(SearchError::NegativeWeight {
-                    source_pin: self.arc(arc).source.clone(),
-                    sink_pin: self.arc(arc).sink.clone(),
-                    weight: value,
-                }
-                .into());
-            }
-            if best.as_ref().is_none_or(|(held, _)| value < *held) {
-                best = Some((value, arc));
-            }
-        }
-        Ok(best)
+        Ok(None)
     }
 }
