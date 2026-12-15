@@ -1,14 +1,10 @@
 use crate::decimal::decimal;
-use crate::enums::member;
-use crate::values::{PyDelayValues, PyPulseLimits, PyTimescale, PyValues};
+use crate::enums::{Member, member};
 use pyo3::prelude::*;
 use pyo3::pyclass::boolean_struct::True;
 use pyo3::types::{PyDict, PyString, PyTuple};
 use pyo3::{PyClass, PyClassInitializer};
-use sdf::{
-    DelayMode, DelayValues, Divider, EdgeType, EntryType, Number, PulseLimits, TimeUnit, Timescale, TimescaleValue,
-    Values,
-};
+use sdf::{DelayMode, Divider, EdgeType, EntryType, Number, TimeUnit, TimescaleValue};
 
 pub type Fields<'py> = Vec<(&'static str, Bound<'py, PyAny>)>;
 
@@ -57,33 +53,42 @@ impl<A: ToPy, B: ToPy> ToPy for (A, B) {
     }
 }
 
-impl ToPy for Values {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyValues(self.clone()))
-    }
-}
-
-impl ToPy for PulseLimits {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyPulseLimits(self.clone()))
-    }
-}
-
 impl ToPy for TimescaleValue {
     fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         Ok(self.get().into_pyobject(py)?.into_any())
     }
 }
 
-impl ToPy for DelayValues {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyDelayValues(self.clone()))
+pub trait Unwrap {
+    type Output;
+    fn unwrap_py(self) -> Self::Output;
+}
+
+impl Unwrap for String {
+    type Output = Self;
+    fn unwrap_py(self) -> Self {
+        self
     }
 }
 
-impl ToPy for Timescale {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyTimescale(*self))
+impl<T> Unwrap for Member<T> {
+    type Output = T;
+    fn unwrap_py(self) -> T {
+        self.0
+    }
+}
+
+impl<T: Unwrap> Unwrap for Option<T> {
+    type Output = Option<T::Output>;
+    fn unwrap_py(self) -> Option<T::Output> {
+        self.map(Unwrap::unwrap_py)
+    }
+}
+
+impl<T: Unwrap> Unwrap for Vec<T> {
+    type Output = Vec<T::Output>;
+    fn unwrap_py(self) -> Vec<T::Output> {
+        self.into_iter().map(Unwrap::unwrap_py).collect()
     }
 }
 
@@ -174,6 +179,7 @@ macro_rules! model {
         $(#[doc = $doc:literal])*
         struct $class:ident($inner:ty) as $name:literal in $module:literal $(, $positional:ident)?;
         fields($this:pat) { $($field:ident: $get:expr),* $(,)? }
+        $(impl $to_py:ident;)?
         $(entry($etype:ident $(, $pins:ident)?);)?
         { $($methods:tt)* }
     ) => {
@@ -181,6 +187,21 @@ macro_rules! model {
         #[pyo3::pyclass(frozen, eq, hash, from_py_object, name = $name, module = $module)]
         #[derive(Clone, PartialEq, Eq, Hash)]
         pub struct $class(pub $inner);
+
+        impl $crate::model::Unwrap for $class {
+            type Output = $inner;
+            fn unwrap_py(self) -> $inner {
+                self.0
+            }
+        }
+
+        $(
+            impl $crate::model::$to_py for $inner {
+                fn to_py<'py>(&self, py: pyo3::Python<'py>) -> pyo3::PyResult<pyo3::Bound<'py, pyo3::PyAny>> {
+                    $crate::model::new_object(py, $class(self.clone()))
+                }
+            }
+        )?
 
         impl $crate::model::Model for $class {
             #[allow(unused_variables)]
@@ -256,6 +277,57 @@ macro_rules! model {
 
             $($methods)*
         }
+    };
+}
+
+macro_rules! entry_classes {
+    ($callback:ident) => {
+        $callback!(
+            $crate::delays::PyIopath,
+            $crate::delays::PyInterconnect,
+            $crate::delays::PyPort,
+            $crate::delays::PyDevice,
+            $crate::delays::PyNetDelay,
+            $crate::delays::PyPathPulse,
+            $crate::delays::PyPathPulsePercent,
+            $crate::checks::PySetup,
+            $crate::checks::PyHold,
+            $crate::checks::PySetupHold,
+            $crate::checks::PyRecovery,
+            $crate::checks::PyRemoval,
+            $crate::checks::PyRecrem,
+            $crate::checks::PyWidth,
+            $crate::checks::PyPeriod,
+            $crate::checks::PySkew,
+            $crate::checks::PyBidirectSkew,
+            $crate::checks::PyNoChange,
+            $crate::timingenv::PyPathConstraint,
+            $crate::timingenv::PySumConstraint,
+            $crate::timingenv::PyDiffConstraint,
+            $crate::timingenv::PyPeriodConstraint,
+            $crate::timingenv::PySkewConstraint,
+            $crate::timingenv::PyArrival,
+            $crate::timingenv::PyDeparture,
+            $crate::timingenv::PySlack,
+            $crate::timingenv::PyWaveform,
+            $crate::sdffile::PyLabel
+        )
+    };
+}
+
+macro_rules! aux_model_classes {
+    ($callback:ident) => {
+        $callback!(
+            $crate::delays::PyCond,
+            $crate::delays::PyCondElse,
+            $crate::delays::PyPortSpec,
+            $crate::delays::PyTimingPortSpec,
+            $crate::delays::PyRetain,
+            $crate::delays::PyArcKey,
+            $crate::timingenv::PyConstraintPath,
+            $crate::timingenv::PyWaveformEdge,
+            $crate::sdffile::PyHeader
+        )
     };
 }
 

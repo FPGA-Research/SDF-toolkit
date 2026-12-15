@@ -1,7 +1,7 @@
 use crate::decimal::{decimal, opt_decimal, opt_number, to_number};
 use crate::enums::Member;
 use crate::errors::{MissingDelayError, SDFModelError, UnalignableDelayError, model_error};
-use crate::model::{Model, dataclass_repr, kwargs};
+use crate::model::{Model, Unwrap, dataclass_repr, kwargs};
 use bigdecimal::ToPrimitive;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList, PyTuple, PyType};
@@ -48,6 +48,7 @@ model! {
     /// ``1.0`` of ``1.0ns`` is taken as that integer.
     struct PyTimescale(Timescale) as "Timescale" in "sdf_toolkit.core.values", positional;
     fields(t) { value: &t.value, unit: &t.unit }
+    impl ToPy;
     {
         #[new]
         fn new(value: &Bound<'_, PyAny>, unit: Member<TimeUnit>) -> PyResult<Self> {
@@ -112,6 +113,7 @@ model! {
     /// Values(min=Decimal('0.1'), typ=Decimal('1'), max=Decimal('0.30'))
     struct PyValues(Values) as "Values" in "sdf_toolkit.core.values", positional;
     fields(v) { min: &v.min, typ: &v.typ, max: &v.max }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (min = None, typ = None, max = None))]
@@ -189,13 +191,14 @@ model! {
     /// e-limit drives the output to X.
     struct PyPulseLimits(PulseLimits) as "PulseLimits" in "sdf_toolkit.core.values", positional;
     fields(l) { reject: &l.reject, error: &l.error }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (reject, error = None))]
         fn new(reject: PyValues, error: Option<PyValues>) -> Self {
             Self(PulseLimits {
                 reject: reject.0,
-                error: error.map(|e| e.0),
+                error: error.unwrap_py(),
             })
         }
 
@@ -212,19 +215,9 @@ model! {
     }
 }
 
-type Limits = Option<Vec<Option<PulseLimits>>>;
-
-fn limits_of(limits: Option<Vec<Option<PyPulseLimits>>>) -> Limits {
-    limits.map(|limits| limits.into_iter().map(|l| l.map(|l| l.0)).collect())
-}
-
-fn limits_held(delay: &DelayValues) -> Limits {
+fn limits_held(delay: &DelayValues) -> Option<Vec<Option<PulseLimits>>> {
     let limits = delay.limits()?;
     Some(limits.map(Option::<&PulseLimits>::cloned).collect())
-}
-
-fn rvalues_of(rvalues: Vec<PyValues>) -> Vec<Values> {
-    rvalues.into_iter().map(|v| v.0).collect()
 }
 
 model! {
@@ -234,11 +227,12 @@ model! {
     /// is a plain rvalue; the whole field is None when no position has limits.
     struct PyDelayValues(DelayValues) as "DelayValues" in "sdf_toolkit.core.values", positional;
     fields(d) { rvalues: &d.rvalues().cloned().collect::<Vec<_>>(), limits: &limits_held(d) }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (rvalues, limits = None))]
         fn new(rvalues: Vec<PyValues>, limits: Option<Vec<Option<PyPulseLimits>>>) -> PyResult<Self> {
-            DelayValues::from_parts(rvalues_of(rvalues), limits_of(limits))
+            DelayValues::from_parts(rvalues.unwrap_py(), limits.unwrap_py())
                 .map(Self)
                 .map_err(model_error)
         }
@@ -247,7 +241,7 @@ model! {
         #[classmethod]
         #[pyo3(signature = (*rvalues))]
         fn of(_class: &Bound<'_, PyType>, rvalues: Vec<PyValues>) -> PyResult<Self> {
-            DelayValues::padded_parts(rvalues_of(rvalues), None)
+            DelayValues::padded_parts(rvalues.unwrap_py(), None)
                 .map(Self)
                 .map_err(model_error)
         }
@@ -262,7 +256,7 @@ model! {
             rvalues: Vec<PyValues>,
             limits: Option<Vec<Option<PyPulseLimits>>>,
         ) -> PyResult<Self> {
-            DelayValues::padded_parts(rvalues_of(rvalues), limits_of(limits))
+            DelayValues::padded_parts(rvalues.unwrap_py(), limits.unwrap_py())
                 .map(Self)
                 .map_err(model_error)
         }

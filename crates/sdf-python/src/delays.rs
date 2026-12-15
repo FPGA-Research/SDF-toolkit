@@ -1,6 +1,6 @@
 use crate::enums::Member;
 use crate::errors::model_error;
-use crate::model::{ToPy, new_object};
+use crate::model::{ToPy, Unwrap, new_object};
 use crate::values::{PyDelayValues, PyValues, call_on_decimal};
 use pyo3::prelude::*;
 use sdf::{
@@ -12,6 +12,7 @@ model! {
     /// An SDF ``COND`` condition, with its optional ``QSTRING`` name.
     struct PyCond(Cond) as "Cond" in "sdf_toolkit.core.delays", positional;
     fields(c) { equation: &c.equation, name: &c.name }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (equation, name = None))]
@@ -39,22 +40,13 @@ pub enum CondArg {
     Else(PyCondElse),
 }
 
-impl From<CondArg> for DelayCond {
-    fn from(cond: CondArg) -> Self {
-        match cond {
-            CondArg::Cond(cond) => Self::Cond(cond.0),
-            CondArg::Else(_) => Self::Else,
+impl Unwrap for CondArg {
+    type Output = DelayCond;
+    fn unwrap_py(self) -> DelayCond {
+        match self {
+            Self::Cond(cond) => DelayCond::Cond(cond.0),
+            Self::Else(_) => DelayCond::Else,
         }
-    }
-}
-
-pub fn delay_cond(cond: Option<CondArg>) -> Option<DelayCond> {
-    cond.map(DelayCond::from)
-}
-
-impl ToPy for Cond {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyCond(self.clone()))
     }
 }
 
@@ -67,29 +59,20 @@ impl ToPy for DelayCond {
     }
 }
 
-fn edge(edge: Option<Member<EdgeType>>) -> Option<EdgeType> {
-    edge.map(|e| e.0)
-}
-
 model! {
     /// A port with its optional edge identifier.
     struct PyPortSpec(PortSpec) as "PortSpec" in "sdf_toolkit.core.delays", positional;
     fields(p) { port: &p.port, edge: &p.edge }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (port, edge = None))]
         fn new(port: String, edge: Option<Member<EdgeType>>) -> Self {
             Self(PortSpec {
                 port,
-                edge: self::edge(edge),
+                edge: edge.unwrap_py(),
             })
         }
-    }
-}
-
-impl ToPy for PortSpec {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyPortSpec(self.clone()))
     }
 }
 
@@ -97,22 +80,17 @@ model! {
     /// A timing check port (``port_tchk``) with its own optional ``COND``.
     struct PyTimingPortSpec(TimingPortSpec) as "TimingPortSpec" in "sdf_toolkit.core.delays", positional;
     fields(p) { port: &p.port, edge: &p.edge, cond: &p.cond }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (port, edge = None, cond = None))]
         fn new(port: String, edge: Option<Member<EdgeType>>, cond: Option<PyCond>) -> Self {
             Self(TimingPortSpec {
                 port,
-                edge: self::edge(edge),
-                cond: cond.map(|c| c.0),
+                edge: edge.unwrap_py(),
+                cond: cond.unwrap_py(),
             })
         }
-    }
-}
-
-impl ToPy for TimingPortSpec {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyTimingPortSpec(self.clone()))
     }
 }
 
@@ -131,11 +109,12 @@ pub enum PinArg {
     Timing(PyTimingPortSpec),
 }
 
-impl From<PinArg> for Pin {
-    fn from(pin: PinArg) -> Self {
-        match pin {
-            PinArg::Port(port) => Self::Port(port.0),
-            PinArg::Timing(port) => Self::Timing(port.0),
+impl Unwrap for PinArg {
+    type Output = Pin;
+    fn unwrap_py(self) -> Pin {
+        match self {
+            Self::Port(port) => Pin::Port(port.0),
+            Self::Timing(port) => Pin::Timing(port.0),
         }
     }
 }
@@ -148,6 +127,7 @@ model! {
     /// no count; the parser applies the IEEE 1497 limit of 1 to 3.
     struct PyRetain(Retain) as "Retain" in "sdf_toolkit.core.delays", positional;
     fields(r) { delay: &r.delay }
+    impl ToPy;
     {
         #[new]
         fn new(delay: PyDelayValues) -> Self {
@@ -160,12 +140,6 @@ model! {
                 delay: self.0.delay.try_map(call_on_decimal(r#fn))?,
             }))
         }
-    }
-}
-
-impl ToPy for Retain {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyRetain(self.clone()))
     }
 }
 
@@ -200,11 +174,11 @@ model! {
         ) -> Self {
             Self(ArcKey {
                 entry_type: r#type.0,
-                pins: pins.into_iter().map(Pin::from).collect(),
-                cond: delay_cond(cond),
-                mode: mode.map(|m| m.0),
-                scond: scond.map(|c| c.0),
-                ccond: ccond.map(|c| c.0),
+                pins: pins.unwrap_py(),
+                cond: cond.unwrap_py(),
+                mode: mode.unwrap_py(),
+                scond: scond.unwrap_py(),
+                ccond: ccond.unwrap_py(),
                 name,
             })
         }
@@ -214,10 +188,6 @@ model! {
             self.0.to_string()
         }
     }
-}
-
-fn mode(mode: Member<DelayMode>) -> DelayMode {
-    mode.0
 }
 
 model! {
@@ -249,145 +219,101 @@ model! {
             retain: Vec<PyRetain>,
         ) -> Self {
             Self(Iopath {
-                mode: self::mode(mode),
+                mode: mode.0,
                 delay: delay.0,
-                cond: delay_cond(cond),
+                cond: cond.unwrap_py(),
                 input: input.0,
                 output: output.0,
-                retain: retain.into_iter().map(|r| r.0).collect(),
+                retain: retain.unwrap_py(),
             })
         }
     }
 }
 
-model! {
+macro_rules! delay_entry {
+    (
+        $(#[doc = $doc:literal])*
+        struct $class:ident($inner:ident) as $name:literal, $etype:ident;
+        $($field:ident: $ty:ty),+
+    ) => {
+        model! {
+            $(#[doc = $doc])*
+            struct $class($inner) as $name in "sdf_toolkit.core.delays";
+            fields(e) { mode: &e.mode, delay: &e.delay, cond: &e.cond, $($field: &e.$field),+ }
+            entry($etype, pins);
+            {
+                #[new]
+                #[pyo3(signature = (*, mode, delay, cond = None, $($field),+))]
+                fn new(mode: Member<DelayMode>, delay: PyDelayValues, cond: Option<CondArg>, $($field: $ty),+) -> Self {
+                    Self($inner {
+                        mode: mode.0,
+                        delay: delay.0,
+                        cond: cond.unwrap_py(),
+                        $($field: $field.unwrap_py()),+
+                    })
+                }
+            }
+        }
+    };
+}
+
+delay_entry! {
     /// A ``PORT`` delay on an input port, with its driver left implicit.
-    struct PyPort(PortDelay) as "Port" in "sdf_toolkit.core.delays";
-    fields(e) { mode: &e.mode, delay: &e.delay, cond: &e.cond, port: &e.port }
-    entry(Port, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, mode, delay, cond = None, port))]
-        fn new(mode: Member<DelayMode>, delay: PyDelayValues, cond: Option<CondArg>, port: PyPortSpec) -> Self {
-            Self(PortDelay {
-                mode: self::mode(mode),
-                delay: delay.0,
-                cond: delay_cond(cond),
-                port: port.0,
-            })
-        }
-    }
+    struct PyPort(PortDelay) as "Port", Port;
+    port: PyPortSpec
 }
 
-model! {
+delay_entry! {
     /// An ``INTERCONNECT`` delay from a source port to a load port.
-    struct PyInterconnect(Interconnect) as "Interconnect" in "sdf_toolkit.core.delays";
-    fields(e) { mode: &e.mode, delay: &e.delay, cond: &e.cond, source: &e.source, load: &e.load }
-    entry(Interconnect, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, mode, delay, cond = None, source, load))]
-        fn new(
-            mode: Member<DelayMode>,
-            delay: PyDelayValues,
-            cond: Option<CondArg>,
-            source: PyPortSpec,
-            load: PyPortSpec,
-        ) -> Self {
-            Self(Interconnect {
-                mode: self::mode(mode),
-                delay: delay.0,
-                cond: delay_cond(cond),
-                source: source.0,
-                load: load.0,
-            })
-        }
-    }
+    struct PyInterconnect(Interconnect) as "Interconnect", Interconnect;
+    source: PyPortSpec, load: PyPortSpec
 }
 
-model! {
+delay_entry! {
     /// A ``DEVICE`` delay; without an output port it applies to every output.
-    struct PyDevice(Device) as "Device" in "sdf_toolkit.core.delays";
-    fields(e) { mode: &e.mode, delay: &e.delay, cond: &e.cond, output: &e.output }
-    entry(Device, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, mode, delay, cond = None, output))]
-        fn new(
-            mode: Member<DelayMode>,
-            delay: PyDelayValues,
-            cond: Option<CondArg>,
-            output: Option<PyPortSpec>,
-        ) -> Self {
-            Self(Device {
-                mode: self::mode(mode),
-                delay: delay.0,
-                cond: delay_cond(cond),
-                output: output.map(|o| o.0),
-            })
-        }
-    }
+    struct PyDevice(Device) as "Device", Device;
+    output: Option<PyPortSpec>
 }
 
-model! {
+delay_entry! {
     /// A ``NETDELAY`` from every source to every load of the net *net*.
-    struct PyNetDelay(NetDelay) as "NetDelay" in "sdf_toolkit.core.delays";
-    fields(e) { mode: &e.mode, delay: &e.delay, cond: &e.cond, net: &e.net }
-    entry(Netdelay, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, mode, delay, cond = None, net))]
-        fn new(mode: Member<DelayMode>, delay: PyDelayValues, cond: Option<CondArg>, net: String) -> Self {
-            Self(NetDelay {
-                mode: self::mode(mode),
-                delay: delay.0,
-                cond: delay_cond(cond),
-                net,
-            })
+    struct PyNetDelay(NetDelay) as "NetDelay", Netdelay;
+    net: String
+}
+
+macro_rules! path_pulse {
+    ($(#[doc = $doc:literal])* struct $class:ident as $name:literal, $kind:ident, $etype:ident;) => {
+        model! {
+            $(#[doc = $doc])*
+            struct $class(PathPulse) as $name in "sdf_toolkit.core.delays";
+            fields(e) { path: &e.path, reject: &e.reject, error: &e.error }
+            entry($etype, pins);
+            {
+                #[new]
+                #[pyo3(signature = (*, path, reject, error = None))]
+                fn new(path: Option<(String, String)>, reject: PyValues, error: Option<PyValues>) -> PyResult<Self> {
+                    PathPulse::new(PulseKind::$kind, path, reject.0, error.unwrap_py())
+                        .map(Self)
+                        .map_err(model_error)
+                }
+            }
         }
-    }
+    };
 }
 
-fn path_pulse(
-    kind: PulseKind,
-    path: Option<(String, String)>,
-    reject: PyValues,
-    error: Option<PyValues>,
-) -> PyResult<PathPulse> {
-    PathPulse::new(kind, path, reject.0, error.map(|e| e.0)).map_err(model_error)
-}
-
-model! {
+path_pulse! {
     /// A ``PATHPULSE``: pulse rejection and X limits as times.
     ///
     /// Without *path* the entry covers every IOPATH of the cell.  It has no
     /// mode, since it sits beside the ``ABSOLUTE`` and ``INCREMENT`` blocks.
     /// A negative limit raises SDFModelError.
-    struct PyPathPulse(PathPulse) as "PathPulse" in "sdf_toolkit.core.delays";
-    fields(e) { path: &e.path, reject: &e.reject, error: &e.error }
-    entry(Pathpulse, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, path, reject, error = None))]
-        fn new(path: Option<(String, String)>, reject: PyValues, error: Option<PyValues>) -> PyResult<Self> {
-            path_pulse(PulseKind::Time, path, reject, error).map(Self)
-        }
-    }
+    struct PyPathPulse as "PathPulse", Time, Pathpulse;
 }
 
-model! {
+path_pulse! {
     /// A ``PATHPULSEPERCENT``: the limits as percentages of the path delay.
     ///
     /// Without *path* the entry covers every IOPATH of the cell.  A negative
     /// limit raises SDFModelError.
-    struct PyPathPulsePercent(PathPulse) as "PathPulsePercent" in "sdf_toolkit.core.delays";
-    fields(e) { path: &e.path, reject: &e.reject, error: &e.error }
-    entry(Pathpulsepercent, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, path, reject, error = None))]
-        fn new(path: Option<(String, String)>, reject: PyValues, error: Option<PyValues>) -> PyResult<Self> {
-            path_pulse(PulseKind::Percent, path, reject, error).map(Self)
-        }
-    }
+    struct PyPathPulsePercent as "PathPulsePercent", Percent, Pathpulsepercent;
 }

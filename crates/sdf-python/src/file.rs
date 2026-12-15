@@ -86,36 +86,7 @@ pub fn entry_of(entry: &Bound<'_, PyAny>) -> PyResult<Entry> {
             })*
         };
     }
-    cast_chain!(
-        PyIopath,
-        PyInterconnect,
-        PyPort,
-        PyDevice,
-        PyNetDelay,
-        PyPathPulse,
-        PyPathPulsePercent,
-        PySetup,
-        PyHold,
-        PySetupHold,
-        PyRecovery,
-        PyRemoval,
-        PyRecrem,
-        PyWidth,
-        PyPeriod,
-        PySkew,
-        PyBidirectSkew,
-        PyNoChange,
-        PyPathConstraint,
-        PySumConstraint,
-        PyDiffConstraint,
-        PyPeriodConstraint,
-        PySkewConstraint,
-        PyArrival,
-        PyDeparture,
-        PySlack,
-        PyWaveform,
-        PyLabel
-    );
+    entry_classes!(cast_chain);
     Err(PyTypeError::new_err(format!(
         "{} is not an SDF entry class",
         entry.get_type().name()?

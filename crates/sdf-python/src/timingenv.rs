@@ -2,7 +2,7 @@ use crate::decimal::{opt_number, to_number};
 use crate::delays::PyPortSpec;
 use crate::enums::Member;
 use crate::errors::model_error;
-use crate::model::{ToPy, new_object};
+use crate::model::Unwrap;
 use crate::values::PyValues;
 use pyo3::prelude::*;
 use sdf::{
@@ -33,6 +33,7 @@ model! {
     /// One path of a ``SUM`` or ``DIFF``, from the port *start* to *end*.
     struct PyConstraintPath(ConstraintPath) as "ConstraintPath" in "sdf_toolkit.core.timingenv";
     fields(p) { start: &p.start, end: &p.end }
+    impl ToPy;
     {
         #[new]
         #[pyo3(signature = (*, start, end))]
@@ -42,55 +43,41 @@ model! {
     }
 }
 
-impl ToPy for ConstraintPath {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyConstraintPath(self.clone()))
-    }
+macro_rules! path_set {
+    ($(#[doc = $doc:literal])* struct $class:ident as $name:literal, $kind:ident;) => {
+        model! {
+            $(#[doc = $doc])*
+            struct $class(PathSetConstraint) as $name in "sdf_toolkit.core.timingenv";
+            fields(e) { paths: &e.paths, rise: &e.rise, fall: &e.fall }
+            entry($kind, pins);
+            {
+                #[new]
+                #[pyo3(signature = (*, paths, rise, fall = None))]
+                fn new(paths: Vec<PyConstraintPath>, rise: PyValues, fall: Option<PyValues>) -> PyResult<Self> {
+                    PathSetConstraint::new(PathSetKind::$kind, paths.unwrap_py(), rise.0, fall.unwrap_py())
+                        .map(Self)
+                        .map_err(model_error)
+                }
+            }
+        }
+    };
 }
 
-fn path_set(
-    kind: PathSetKind,
-    paths: Vec<PyConstraintPath>,
-    rise: PyValues,
-    fall: Option<PyValues>,
-) -> PyResult<PathSetConstraint> {
-    let paths = paths.into_iter().map(|p| p.0).collect();
-    PathSetConstraint::new(kind, paths, rise.0, fall.map(|f| f.0)).map_err(model_error)
-}
-
-model! {
+path_set! {
     /// A ``SUM``: the delays along *paths* add up to less than the limit.
     ///
     /// *rise* bounds them for a rising transition at the path ends and *fall*
     /// for a falling one; with *fall* None, *rise* bounds both (OVI SDF 3.0
     /// p.3-38).  Fewer than two paths raise SDFModelError.
-    struct PySumConstraint(PathSetConstraint) as "SumConstraint" in "sdf_toolkit.core.timingenv";
-    fields(e) { paths: &e.paths, rise: &e.rise, fall: &e.fall }
-    entry(Sum, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, paths, rise, fall = None))]
-        fn new(paths: Vec<PyConstraintPath>, rise: PyValues, fall: Option<PyValues>) -> PyResult<Self> {
-            path_set(PathSetKind::Sum, paths, rise, fall).map(Self)
-        }
-    }
+    struct PySumConstraint as "SumConstraint", Sum;
 }
 
-model! {
+path_set! {
     /// A ``DIFF``: the delays along two paths differ by less than the limit.
     ///
     /// *rise* and *fall* read as in ``SumConstraint``.  Other than two
     /// paths, or a negative limit, raise SDFModelError.
-    struct PyDiffConstraint(PathSetConstraint) as "DiffConstraint" in "sdf_toolkit.core.timingenv";
-    fields(e) { paths: &e.paths, rise: &e.rise, fall: &e.fall }
-    entry(Diff, pins);
-    {
-        #[new]
-        #[pyo3(signature = (*, paths, rise, fall = None))]
-        fn new(paths: Vec<PyConstraintPath>, rise: PyValues, fall: Option<PyValues>) -> PyResult<Self> {
-            path_set(PathSetKind::Diff, paths, rise, fall).map(Self)
-        }
-    }
+    struct PyDiffConstraint as "DiffConstraint", Diff;
 }
 
 model! {
@@ -227,18 +214,13 @@ model! {
     /// count, raises SDFModelError.
     struct PyWaveformEdge(WaveformEdge) as "WaveformEdge" in "sdf_toolkit.core.timingenv", positional;
     fields(e) { edge: &e.edge, offsets: &e.offsets }
+    impl ToPy;
     {
         #[new]
         fn new(edge: Member<EdgeType>, offsets: Vec<Bound<'_, PyAny>>) -> PyResult<Self> {
             let offsets = offsets.iter().map(to_number).collect::<PyResult<_>>()?;
             WaveformEdge::new(edge.0, offsets).map(Self).map_err(model_error)
         }
-    }
-}
-
-impl ToPy for WaveformEdge {
-    fn to_py<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        new_object(py, PyWaveformEdge(self.clone()))
     }
 }
 
@@ -255,8 +237,7 @@ model! {
         #[new]
         #[pyo3(signature = (*, port, period, edges))]
         fn new(port: String, period: &Bound<'_, PyAny>, edges: Vec<PyWaveformEdge>) -> PyResult<Self> {
-            let edges = edges.into_iter().map(|e| e.0).collect();
-            Waveform::new(port, to_number(period)?, edges)
+            Waveform::new(port, to_number(period)?, edges.unwrap_py())
                 .map(Self)
                 .map_err(model_error)
         }

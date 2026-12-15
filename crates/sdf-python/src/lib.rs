@@ -49,50 +49,6 @@ fn emit_sdf(py: Python<'_>, timings: PyRef<'_, sdffile::PySDFFile>, uppercase_ce
     Ok(py.detach(|| sdf::emit_sdf(&file, case)))
 }
 
-macro_rules! model_classes {
-    ($callback:ident) => {
-        $callback!(
-            delays::PyCond,
-            delays::PyCondElse,
-            delays::PyPortSpec,
-            delays::PyTimingPortSpec,
-            delays::PyRetain,
-            delays::PyArcKey,
-            delays::PyIopath,
-            delays::PyPort,
-            delays::PyInterconnect,
-            delays::PyDevice,
-            delays::PyNetDelay,
-            delays::PyPathPulse,
-            delays::PyPathPulsePercent,
-            checks::PySetup,
-            checks::PyHold,
-            checks::PyRecovery,
-            checks::PyRemoval,
-            checks::PySetupHold,
-            checks::PyRecrem,
-            checks::PySkew,
-            checks::PyBidirectSkew,
-            checks::PyNoChange,
-            checks::PyWidth,
-            checks::PyPeriod,
-            timingenv::PyPathConstraint,
-            timingenv::PyConstraintPath,
-            timingenv::PySumConstraint,
-            timingenv::PyDiffConstraint,
-            timingenv::PyPeriodConstraint,
-            timingenv::PySkewConstraint,
-            timingenv::PyArrival,
-            timingenv::PyDeparture,
-            timingenv::PySlack,
-            timingenv::PyWaveformEdge,
-            timingenv::PyWaveform,
-            sdffile::PyLabel,
-            sdffile::PyHeader
-        )
-    };
-}
-
 /// Return the fields of an SDF model object by name, in definition order.
 #[pyfunction]
 fn field_values<'py>(model: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
@@ -104,7 +60,8 @@ fn field_values<'py>(model: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> 
             })*
         };
     }
-    model_classes!(dispatch);
+    entry_classes!(dispatch);
+    aux_model_classes!(dispatch);
     Err(PyTypeError::new_err(format!(
         "{} is not an SDF model class",
         model.get_type().name()?
@@ -129,6 +86,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
             $(module.add_class::<$class>()?;)*
         };
     }
-    model_classes!(add_classes);
+    entry_classes!(add_classes);
+    aux_model_classes!(add_classes);
     Ok(())
 }
