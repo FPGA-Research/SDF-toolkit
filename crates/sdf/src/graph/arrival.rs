@@ -4,6 +4,7 @@ use crate::enums::{Corner, EdgeSelect, Transition};
 use crate::number::Number;
 use crate::values::{DelayValues, RvalueCount, Values};
 use bigdecimal::num_bigint::BigUint;
+use petgraph::Direction::Incoming;
 use petgraph::visit::EdgeRef;
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -69,18 +70,8 @@ struct Arrival {
     through: Option<ArcId>,
 }
 
-/// One relaxation pass over a cone, with the pins in the order it reached them.
-#[derive(Debug)]
-struct Pass {
-    arrivals: Vec<Option<Arrival>>,
-    reached: Vec<PinId>,
-}
-
-impl Pass {
-    fn at(&self, cone: &Cone, pin: PinId) -> Option<&Arrival> {
-        self.arrivals[cone.position(pin)?].as_ref()
-    }
-}
+/// The arrival at each pin of a cone, in the order of the cone.
+type Pass = Vec<Option<Arrival>>;
 
 /// The latest or earliest arrival at each pin a set of seeds reaches.
 #[derive(Debug)]
@@ -89,21 +80,17 @@ pub struct PinArrivals {
     cone: Cone,
     passes: Vec<(Transition, Pass)>,
     extremes: Vec<Option<usize>>,
-    reached: Vec<PinId>,
 }
 
 impl PinArrivals {
     /// Each reached pin with its arrival and the transition that gives it.
     pub fn extremes(&self) -> impl Iterator<Item = (&str, &Number, Transition)> {
-        self.reached.iter().map(|&pin| {
-            let (transition, pass) = self.extreme_pass(pin).expect("a reached pin has an extreme");
-            let arrival = pass.at(&self.cone, pin).expect("the extreme pass reached the pin");
-            (self.graph.name(pin), &arrival.time, *transition)
+        let pins = self.cone.order.iter().zip(&self.extremes).enumerate();
+        pins.filter_map(|(position, (&pin, &extreme))| {
+            let (transition, pass) = &self.passes[extreme?];
+            let arrival = pass[position].as_ref().expect("the extreme pass reached the pin");
+            Some((self.graph.name(pin), &arrival.time, *transition))
         })
-    }
-
-    fn extreme_pass(&self, pin: PinId) -> Option<&(Transition, Pass)> {
-        self.extremes[self.cone.position(pin)?].map(|pass| &self.passes[pass])
     }
 
     /// The seeds and every pin downstream of them in topological order.
@@ -114,7 +101,7 @@ impl PinArrivals {
     /// The arcs from a seed to *pin* that give its arrival, or None if it has none.
     pub fn path(&self, pin: &str) -> Option<Vec<ArcId>> {
         let pin = self.graph.pin(pin).ok()?;
-        let (_, pass) = self.extreme_pass(pin)?;
+        let (_, pass) = &self.passes[self.extremes[self.cone.position(pin)?]?];
         Some(self.graph.backtrack(pass, &self.cone, pin))
     }
 
@@ -147,7 +134,7 @@ impl TimingGraph {
         Ok(transitions)
     }
 
-    /// Relax the arcs of *cone* in order; of equal arrivals the first relaxed stays.
+    /// Relax the arcs into each pin of *cone*; of equal arrivals the seed, then the first arc stays.
     fn relax(
         &self,
         seeds: &[(PinId, Number)],
@@ -156,48 +143,46 @@ impl TimingGraph {
         corner: Corner,
         extreme: Extreme,
     ) -> Pass {
-        let mut arrivals: Vec<Option<Arrival>> = Vec::new();
-        arrivals.resize_with(cone.order.len(), || None);
-        let mut reached = Vec::with_capacity(cone.order.len());
+        let mut pass = Pass::new();
+        pass.resize_with(cone.order.len(), || None);
         for (pin, time) in seeds {
             let position = cone.position(*pin).expect("a seed is in its own cone");
-            arrivals[position] = Some(Arrival {
+            pass[position] = Some(Arrival {
                 time: time.clone(),
                 through: None,
             });
-            reached.push(*pin);
         }
         for (position, &pin) in cone.order.iter().enumerate() {
-            let (done, ahead) = arrivals.split_at_mut(position + 1);
-            let Some(Arrival { time, .. }) = &done[position] else {
-                continue;
-            };
-            for edge in self.links.edges(pin) {
-                let Some(sink) = cone.position(edge.target()).filter(|&sink| sink > position) else {
+            let mut held = pass[position].take();
+            for edge in self.links.edges_directed(pin, Incoming) {
+                let Some(before) = cone.position(edge.source()).and_then(|source| pass[source].as_ref()) else {
                     continue;
                 };
-                let Some(delay) = transition_delay(&self.arc(*edge.weight()).delay, transition, corner) else {
+                let arc = *edge.weight();
+                let Some(delay) = transition_delay(&self.arc(arc).delay, transition, corner) else {
                     continue;
                 };
-                let candidate = time.add(delay);
-                let held = &mut ahead[sink - position - 1];
-                match held {
-                    Some(held) if !extreme.prefers(&candidate, &held.time) => continue,
-                    Some(_) => {}
-                    None => reached.push(edge.target()),
+                let time = before.time.add(delay);
+                if held.as_ref().is_none_or(|held| extreme.prefers(&time, &held.time)) {
+                    held = Some(Arrival {
+                        time,
+                        through: Some(arc),
+                    });
                 }
-                *held = Some(Arrival {
-                    time: candidate,
-                    through: Some(*edge.weight()),
-                });
             }
+            pass[position] = held;
         }
-        Pass { arrivals, reached }
+        pass
     }
 
     fn backtrack(&self, pass: &Pass, cone: &Cone, mut pin: PinId) -> Vec<ArcId> {
         let mut arcs = Vec::new();
-        while let Some(arc) = pass.at(cone, pin).expect("a path runs over reached pins").through {
+        while let Some(arc) = cone
+            .position(pin)
+            .and_then(|position| pass[position].as_ref())
+            .expect("a path runs over reached pins")
+            .through
+        {
             arcs.push(arc);
             pin = self
                 .pin(&self.arc(arc).source)
@@ -236,7 +221,7 @@ impl TimingGraph {
             let mut arcs = Vec::new();
             for (start, end, cone) in &legs {
                 let pass = self.relax(&[(*start, Number::zero())], cone, transition, corner, extreme);
-                let Some(arrival) = pass.at(cone, *end) else {
+                let Some(arrival) = cone.position(*end).and_then(|position| pass[position].as_ref()) else {
                     continue 'transitions;
                 };
                 delay = delay.add(&arrival.time);
@@ -270,44 +255,31 @@ impl TimingGraph {
             .into_iter()
             .map(|transition| (transition, self.relax(&seeds, &cone, transition, corner, extreme)))
             .collect();
-        let mut extremes: Vec<Option<usize>> = vec![None; cone.order.len()];
-        let mut reached = Vec::with_capacity(cone.order.len());
-        for (index, (_, pass)) in passes.iter().enumerate() {
-            for &pin in &pass.reached {
-                let position = cone.position(pin).expect("a reached pin is in the cone");
-                let time = |pass: usize| {
-                    let arrival = passes[pass].1.arrivals[position].as_ref();
-                    &arrival.expect("the pass reached the pin").time
-                };
-                match extremes[position] {
-                    Some(held) if !extreme.prefers(time(index), time(held)) => {}
-                    held => {
-                        if held.is_none() {
-                            reached.push(pin);
-                        }
-                        extremes[position] = Some(index);
-                    }
-                }
-            }
-        }
+        let extremes = (0..cone.order.len())
+            .map(|position| {
+                let arrivals = passes.iter().enumerate();
+                let reached = arrivals.filter_map(|(index, (_, pass))| Some((index, &pass[position].as_ref()?.time)));
+                let best = reached.reduce(|held, next| if extreme.prefers(next.1, held.1) { next } else { held });
+                best.map(|(index, _)| index)
+            })
+            .collect();
         Ok(PinArrivals {
             graph: Arc::clone(self),
             cone,
             passes,
             extremes,
-            reached,
         })
     }
 
     /// Count the paths from *source* to each pin of *cone*, parallel arcs separately.
     fn path_counts(&self, source: PinId, cone: &Cone) -> Vec<BigUint> {
-        let mut counts = vec![BigUint::ZERO; cone.order.len()];
-        counts[cone.position(source).expect("a source is in its own cone")] = BigUint::from(1_u8);
-        for (position, &pin) in cone.order.iter().enumerate() {
-            let (done, ahead) = counts.split_at_mut(position + 1);
-            for sink in self.links.neighbors(pin).filter_map(|child| cone.position(child)) {
-                ahead[sink - position - 1] += &done[position];
-            }
+        let mut counts: Vec<BigUint> = Vec::with_capacity(cone.order.len());
+        for &pin in &cone.order {
+            let entering = self.links.neighbors_directed(pin, Incoming);
+            let paths = entering
+                .filter_map(|before| counts.get(cone.position(before)?))
+                .sum::<BigUint>();
+            counts.push(if pin == source { BigUint::from(1_u8) } else { paths });
         }
         counts
     }
@@ -349,7 +321,7 @@ impl TimingGraph {
                 };
                 let critical_delay = passes
                     .iter()
-                    .filter_map(|pass| pass.arrivals[position].as_ref().map(|arrival| &arrival.time))
+                    .filter_map(|pass| pass[position].as_ref().map(|arrival| &arrival.time))
                     .reduce(|held, time| if time > held { time } else { held });
                 pairs.push(EndpointPair {
                     source,

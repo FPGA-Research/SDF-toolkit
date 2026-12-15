@@ -2,7 +2,7 @@ use super::{ArcId, Links, LoopPlace, PinId, SearchError, TimingGraph, id};
 use crate::number::Number;
 use indexmap::IndexSet;
 use petgraph::Direction::Incoming;
-use petgraph::algo::{dijkstra, kosaraju_scc};
+use petgraph::algo::{dijkstra, kosaraju_scc, toposort};
 use petgraph::visit::{Bfs, Dfs, EdgeRef, IntoNeighbors, IntoNeighborsDirected, NodeFiltered, Reversed, Visitable};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -74,61 +74,19 @@ where
 }
 
 impl TimingGraph {
-    /// Order the pins of *region* generation by generation from the pins of *first* no arc enters.
-    fn generations(&self, region: &PinSet, first: &[PinId]) -> Result<Vec<PinId>, Vec<String>> {
-        let mut waiting = vec![0_u32; self.pins.len()];
-        for pin in region.ones() {
-            let entering = self.links.neighbors_directed(PinId::new(pin), Incoming);
-            waiting[pin] = id(entering.filter(|source| region.contains(source.index())).count());
-        }
-        let mut order: Vec<PinId> = first.iter().copied().filter(|pin| waiting[pin.index()] == 0).collect();
-        let mut next = 0;
-        while let Some(&pin) = order.get(next) {
-            next += 1;
-            for child in self.links.neighbors(pin).filter(|child| region.contains(child.index())) {
-                let waiting = &mut waiting[child.index()];
-                *waiting -= 1;
-                if *waiting == 0 {
-                    order.push(child);
-                }
-            }
-        }
-        if order.len() == region.count_ones(..) {
-            Ok(order)
-        } else {
-            Err(self
-                .cycle(region)
-                .expect("a region without a topological order has a cycle"))
-        }
-    }
-
-    /// Return the pins of the first cycle a depth-first search of *region* closes, in arc order.
-    fn cycle(&self, region: &PinSet) -> Option<Vec<String>> {
-        let mut seen = self.links.visit_map();
-        let mut on_path = self.links.visit_map();
-        for root in region.ones() {
-            if seen.put(root) {
-                continue;
-            }
-            on_path.insert(root);
-            let mut path = vec![(PinId::new(root), self.links.neighbors(PinId::new(root)))];
-            while let Some((pin, children)) = path.last_mut() {
-                let Some(child) = children.next() else {
-                    on_path.remove(pin.index());
-                    path.pop();
-                    continue;
-                };
-                if on_path.contains(child.index()) {
-                    let cycle = path.iter().map(|&(pin, _)| pin).skip_while(|&pin| pin != child);
-                    return Some(cycle.map(|pin| self.name(pin).to_owned()).collect());
-                }
-                if region.contains(child.index()) && !seen.put(child.index()) {
-                    on_path.insert(child.index());
-                    path.push((child, self.links.neighbors(child)));
-                }
-            }
-        }
-        None
+    /// The pins of *region* in topological order, or the pins of a cycle in it.
+    fn sorted(&self, region: &PinSet) -> Result<Vec<PinId>, Vec<String>> {
+        let region = NodeFiltered(&self.links, region);
+        toposort(&region, None).map_err(|cycle| {
+            let pin = cycle.node_id();
+            region
+                .neighbors(pin)
+                .find_map(|child| nearest(&region, child, &HashSet::from([pin])))
+                .expect("a pin on a cycle leads back to itself")
+                .into_iter()
+                .map(|pin| self.name(pin).to_owned())
+                .collect()
+        })
     }
 
     /// Order the pins on paths from *source* to *sink*, or return None if there is no path.
@@ -141,22 +99,20 @@ impl TimingGraph {
             return Ok(None);
         }
         region.intersect_with(&reached(Reversed(&self.links), &[sink]));
-        let order = self
-            .generations(&region, &[source])
-            .map_err(|cycle| SearchError::Loop {
-                cycle,
-                place: LoopPlace::Between {
-                    source: self.name(source).to_owned(),
-                    sink: self.name(sink).to_owned(),
-                },
-            })?;
+        let order = self.sorted(&region).map_err(|cycle| SearchError::Loop {
+            cycle,
+            place: LoopPlace::Between {
+                source: self.name(source).to_owned(),
+                sink: self.name(sink).to_owned(),
+            },
+        })?;
         Ok(Some(Cone::new(order, self.pins.len())))
     }
 
     /// Order the distinct pins *seeds* and every pin downstream of them.
     pub(super) fn cone_below(&self, seeds: &[PinId]) -> Result<Cone, SearchError> {
         let region = reached(&self.links, seeds);
-        let order = self.generations(&region, seeds).map_err(|cycle| SearchError::Loop {
+        let order = self.sorted(&region).map_err(|cycle| SearchError::Loop {
             cycle,
             place: LoopPlace::Downstream { seeds: seeds.len() },
         })?;
@@ -164,8 +120,7 @@ impl TimingGraph {
     }
 
     pub(super) fn topological_order(&self) -> Result<Vec<PinId>, SearchError> {
-        let pins: Vec<PinId> = self.links.node_indices().collect();
-        self.generations(&pins.iter().map(|pin| pin.index()).collect(), &pins)
+        self.sorted(&self.links.node_indices().map(PinId::index).collect())
             .map_err(|cycle| SearchError::Loop {
                 cycle,
                 place: LoopPlace::WholeGraph,
