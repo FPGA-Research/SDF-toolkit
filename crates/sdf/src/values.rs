@@ -162,11 +162,19 @@ impl Values {
     }
 
     pub fn approx_eq(&self, other: &Self, tolerance: &Number) -> bool {
-        self.corners().into_iter().zip(other.corners()).all(|pair| match pair {
-            (None, None) => true,
-            (Some(a), Some(b)) => a.sub(b).abs() <= *tolerance,
-            _ => false,
-        })
+        let close = |a: &Number, b: &Number| a.sub(b).abs() <= *tolerance;
+        self.corners()
+            .into_iter()
+            .zip(other.corners())
+            .all(|(a, b)| both_match(a, b, close))
+    }
+}
+
+fn both_match<T>(a: Option<&T>, b: Option<&T>, matches: impl Fn(&T, &T) -> bool) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => matches(a, b),
+        _ => false,
     }
 }
 
@@ -197,12 +205,8 @@ impl PulseLimits {
     }
 
     pub fn approx_eq(&self, other: &Self, tolerance: &Number) -> bool {
-        let errors_match = match (&self.error, &other.error) {
-            (None, None) => true,
-            (Some(a), Some(b)) => a.approx_eq(b, tolerance),
-            _ => false,
-        };
-        errors_match && self.reject.approx_eq(&other.reject, tolerance)
+        let close = |a: &Values, b: &Values| a.approx_eq(b, tolerance);
+        close(&self.reject, &other.reject) && both_match(self.error.as_ref(), other.error.as_ref(), close)
     }
 }
 
@@ -395,42 +399,27 @@ impl DelayValues {
                 .expect("every delay times the 01 and 10 transitions")
                 .at(corner)
         };
-        let mut present = match edge {
-            EdgeSelect::Rise => vec![rise_or_fall(Transition::T01)],
-            EdgeSelect::Fall => vec![rise_or_fall(Transition::T10)],
-            EdgeSelect::Worst | EdgeSelect::Best => self.rvalues().map(|v| v.at(corner)).collect(),
+        let present = self.rvalues().filter_map(|v| v.at(corner));
+        match edge {
+            EdgeSelect::Rise => rise_or_fall(Transition::T01),
+            EdgeSelect::Fall => rise_or_fall(Transition::T10),
+            EdgeSelect::Worst => present.reduce(|kept, v| if v > kept { v } else { kept }),
+            EdgeSelect::Best => present.reduce(|kept, v| if v < kept { v } else { kept }),
         }
-        .into_iter()
-        .flatten();
-        let first = present.next()?;
-        Some(present.fold(first, |kept, v| {
-            let replaces = match edge {
-                EdgeSelect::Best => v < kept,
-                _ => v > kept,
-            };
-            if replaces { v } else { kept }
-        }))
     }
 
     pub fn aligned<'a>(&'a self, other: &'a Self) -> Result<(Vec<&'a Values>, Vec<&'a Values>), UnalignableDelayError> {
         let mine: Vec<&Values> = self.rvalues().collect();
         let theirs: Vec<&Values> = other.rvalues().collect();
-        let (m, t) = (mine.len(), theirs.len());
-        if m == t {
-            return Ok((mine, theirs));
-        }
-        if (m == 12) != (t == 12) {
-            return Err(UnalignableDelayError(format!(
+        match (mine.len(), theirs.len()) {
+            (m, t) if m == t => Ok((mine, theirs)),
+            (m, t) if m == 12 || t == 12 => Err(UnalignableDelayError(format!(
                 "Cannot align a {m}-rvalue delay with a {t}-rvalue delay; only the 12-value form gives the X transitions"
-            )));
+            ))),
+            (1, t) => Ok((vec![mine[0]; t], theirs)),
+            (m, 1) => Ok((mine, vec![theirs[0]; m])),
+            _ => Ok((self.six_value_form(), other.six_value_form())),
         }
-        if m == 1 {
-            return Ok((vec![mine[0]; t], theirs));
-        }
-        if t == 1 {
-            return Ok((mine, vec![theirs[0]; m]));
-        }
-        Ok((self.six_value_form(), other.six_value_form()))
     }
 
     fn combine(
@@ -483,27 +472,10 @@ impl DelayValues {
     }
 
     pub fn approx_eq(&self, other: &Self, tolerance: &Number) -> bool {
-        let limits_match = match (self.has_limits(), other.has_limits()) {
-            (false, false) => true,
-            (true, true) => {
-                self.delvals.len() == other.delvals.len()
-                    && self
-                        .delvals
-                        .iter()
-                        .zip(&other.delvals)
-                        .all(|(a, b)| match (&a.limits, &b.limits) {
-                            (None, None) => true,
-                            (Some(a), Some(b)) => a.approx_eq(b, tolerance),
-                            _ => false,
-                        })
-            }
-            _ => false,
-        };
-        limits_match
-            && self.delvals.len() == other.delvals.len()
-            && self
-                .rvalues()
-                .zip(other.rvalues())
-                .all(|(a, b)| a.approx_eq(b, tolerance))
+        let close = |a: &PulseLimits, b: &PulseLimits| a.approx_eq(b, tolerance);
+        self.delvals.len() == other.delvals.len()
+            && self.delvals.iter().zip(&other.delvals).all(|(a, b)| {
+                a.value.approx_eq(&b.value, tolerance) && both_match(a.limits.as_ref(), b.limits.as_ref(), close)
+            })
     }
 }

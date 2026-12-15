@@ -165,75 +165,53 @@ impl fmt::Display for Number {
 
 const REPR_FIXED_POINTS: Range<i64> = -3..17;
 
+fn length(digits: &str) -> i64 {
+    i64::try_from(digits.len()).expect("digit count fits i64")
+}
+
+fn zeros(count: i64) -> String {
+    "0".repeat(usize::try_from(count).expect("count is not negative"))
+}
+
+/// Write *digits* with the decimal point after the first *point* of them, filled with zeros where it falls outside.
+fn fixed(digits: &str, point: i64) -> String {
+    if point <= 0 {
+        format!("0.{}{digits}", zeros(-point))
+    } else if point >= length(digits) {
+        format!("{digits}{}", zeros(point - length(digits)))
+    } else {
+        let (whole, fraction) = digits.split_at(usize::try_from(point).expect("point is positive"));
+        format!("{whole}.{fraction}")
+    }
+}
+
 pub fn format_number(number: &Number) -> String {
     let (coefficient, scale) = number.value.as_bigint_and_exponent();
-    let negative = number.is_sign_negative();
+    let sign = if number.is_sign_negative() { "-" } else { "" };
     let all_digits = coefficient.magnitude().to_string();
     let digits = all_digits.trim_end_matches('0');
+    let point = length(&all_digits) - scale;
     if digits.is_empty() {
-        return if negative { "-0.0" } else { "0.0" }.to_owned();
-    }
-    let digit_count = i64::try_from(digits.len()).expect("digit count fits i64");
-    let stripped = i64::try_from(all_digits.len() - digits.len()).expect("digit count fits i64");
-    let point = digit_count + stripped - scale;
-    let text = if REPR_FIXED_POINTS.contains(&point) {
-        if point <= 0 {
-            format!(
-                "0.{}{digits}",
-                "0".repeat(usize::try_from(-point).expect("point is not positive"))
-            )
-        } else if point >= digit_count {
-            format!(
-                "{digits}{}.0",
-                "0".repeat(usize::try_from(point - digit_count).expect("point past digits"))
-            )
-        } else {
-            let split = usize::try_from(point).expect("point is positive");
-            format!("{}.{}", &digits[..split], &digits[split..])
-        }
+        format!("{sign}0.0")
+    } else if !REPR_FIXED_POINTS.contains(&point) {
+        format!("{sign}{}e{:+03}", fixed(digits, 1), point - 1)
+    } else if point >= length(digits) {
+        format!("{sign}{}.0", fixed(digits, point))
     } else {
-        let mantissa = if digits.len() == 1 {
-            digits.to_owned()
-        } else {
-            format!("{}.{}", &digits[..1], &digits[1..])
-        };
-        let exponent = point - 1;
-        let sign = if exponent < 0 { '-' } else { '+' };
-        format!("{mantissa}e{sign}{:02}", exponent.abs())
-    };
-    if negative { format!("-{text}") } else { text }
+        format!("{sign}{}", fixed(digits, point))
+    }
 }
 
 pub fn decimal_str(number: &Number) -> String {
     let (coefficient, scale) = number.value.as_bigint_and_exponent();
     let sign = if number.is_sign_negative() { "-" } else { "" };
     let digits = coefficient.magnitude().to_string();
-    let digit_count = i64::try_from(digits.len()).expect("digit count fits i64");
-    let exponent = -scale;
-    let adjusted = exponent + digit_count - 1;
-    let body = if exponent <= 0 && adjusted >= -6 {
-        let point = digit_count + exponent;
-        if exponent == 0 {
-            digits
-        } else if point > 0 {
-            let split = usize::try_from(point).expect("point is positive");
-            format!("{}.{}", &digits[..split], &digits[split..])
-        } else {
-            format!(
-                "0.{}{digits}",
-                "0".repeat(usize::try_from(-point).expect("point is not positive"))
-            )
-        }
+    let point = length(&digits) - scale;
+    if scale >= 0 && point > -6 {
+        format!("{sign}{}", fixed(&digits, point))
     } else {
-        let mantissa = if digits.len() == 1 {
-            digits.clone()
-        } else {
-            format!("{}.{}", &digits[..1], &digits[1..])
-        };
-        let exponent_sign = if adjusted < 0 { '-' } else { '+' };
-        format!("{mantissa}E{exponent_sign}{}", adjusted.abs())
-    };
-    format!("{sign}{body}")
+        format!("{sign}{}E{:+}", fixed(&digits, 1), point - 1)
+    }
 }
 
 pub fn format_whole(value: &Number) -> String {
