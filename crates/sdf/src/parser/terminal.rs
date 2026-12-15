@@ -15,6 +15,13 @@ macro_rules! terminals {
         impl Terminal {
             pub(crate) const ALL: &[Self] = &[$(Self::$variant,)*];
 
+            pub(crate) fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
+
             pub(crate) const fn name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name,)*
@@ -130,72 +137,13 @@ terminals! {
 }
 
 impl Terminal {
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|t| t.name() == name)
-    }
-
     pub(crate) fn keyword(lexeme: &str) -> Option<Self> {
-        Some(match lexeme {
-            "PATHPULSEPERCENT" => Self::Pathpulsepercent,
-            "PERIODCONSTRAINT" => Self::Periodconstraint,
-            "PATHCONSTRAINT" => Self::Pathconstraint,
-            "SKEWCONSTRAINT" => Self::Skewconstraint,
-            "BIDIRECTSKEW" => Self::Bidirectskew,
-            "INTERCONNECT" => Self::Interconnect,
-            "TEMPERATURE" => Self::Temperature,
-            "TIMINGCHECK" => Self::Timingcheck,
-            "SDFVERSION" => Self::Sdfversion,
-            "DELAYFILE" => Self::Delayfile,
-            "DEPARTURE" => Self::Departure,
-            "EXCEPTION" => Self::Exception,
-            "INCREMENT" => Self::Increment,
-            "PATHPULSE" => Self::Pathpulse,
-            "SETUPHOLD" => Self::Setuphold,
-            "TIMESCALE" => Self::Timescale,
-            "TIMINGENV" => Self::Timingenv,
-            "ABSOLUTE" => Self::Absolute,
-            "CELLTYPE" => Self::Celltype,
-            "INSTANCE" => Self::Instance,
-            "NETDELAY" => Self::Netdelay,
-            "NOCHANGE" => Self::Nochange,
-            "RECOVERY" => Self::Recovery,
-            "WAVEFORM" => Self::Waveform,
-            "ARRIVAL" => Self::Arrival,
-            "DIVIDER" => Self::Divider,
-            "INCLUDE" => Self::Include,
-            "negedge" => Self::Negedge,
-            "posedge" => Self::Posedge,
-            "PROCESS" => Self::Process,
-            "PROGRAM" => Self::Program,
-            "REMOVAL" => Self::Removal,
-            "VERSION" => Self::Version,
-            "VOLTAGE" => Self::Voltage,
-            "DESIGN" => Self::Design,
-            "DEVICE" => Self::Device,
-            "IOPATH" => Self::Iopath,
-            "PERIOD" => Self::Period,
-            "RECREM" => Self::Recrem,
-            "RETAIN" => Self::Retain,
-            "VENDOR" => Self::Vendor,
-            "CCOND" => Self::Ccond,
-            "DELAY" => Self::Delay,
-            "LABEL" => Self::Label,
-            "SCOND" => Self::Scond,
-            "SETUP" => Self::Setup,
-            "SLACK" => Self::Slack,
-            "WIDTH" => Self::Width,
-            "CELL" => Self::Cell,
-            "DATE" => Self::Date,
-            "DIFF" => Self::Diff,
-            "HOLD" => Self::Hold,
-            "NAME" => Self::Name,
-            "PORT" => Self::Port,
-            "SKEW" => Self::Skew,
-            "SUM" => Self::Sum,
-            "COND" => Self::Cond,
-            "CONDELSE" => Self::Condelse,
-            _ => return None,
-        })
+        match lexeme {
+            "posedge" => Some(Self::Posedge),
+            "negedge" => Some(Self::Negedge),
+            "POSEDGE" | "NEGEDGE" => None,
+            _ => Self::from_name(lexeme).filter(|terminal| terminal.is_keyword()),
+        }
     }
 
     pub(crate) fn match_len(self, rest: &str) -> usize {
@@ -206,9 +154,9 @@ impl Terminal {
         }
     }
 
-    pub(crate) fn is_keyword(self) -> bool {
+    pub(crate) const fn is_keyword(self) -> bool {
         match self.pattern() {
-            Pattern::Text(text) => Self::keyword(text) == Some(self),
+            Pattern::Text(text) => text.as_bytes()[0].is_ascii_alphabetic(),
             Pattern::Matcher(_) => matches!(self, Self::Cond | Self::Condelse),
         }
     }

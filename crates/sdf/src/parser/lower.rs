@@ -1,9 +1,7 @@
 use super::{ParseOptions, SdfStandard};
 use crate::entries::{
-    BidirectSkew, CondPairCheck, CondPairKind, ConstraintPath, Device, EdgeEnv, EdgeEnvKind, Entry, Interconnect,
-    Iopath, Label, NetDelay, NoChange, OnePortCheck, OnePortKind, PathConstraint, PathPulse, PathSetConstraint,
-    PathSetKind, PeriodConstraint, PortDelay, PortSpec, PulseKind, Retain, SkewConstraint, Slack, TimingPortSpec,
-    Waveform, WaveformEdge,
+    BidirectSkew, ConstraintPath, Device, Entry, Interconnect, Iopath, Label, NetDelay, PathConstraint, PathPulse,
+    PortDelay, PortSpec, PulseKind, Retain, TimingPortSpec, WaveformEdge,
 };
 use crate::entries::{Cond, DelayCond};
 use crate::enums::{DelayMode, EdgeType, EntryType, TimeUnit};
@@ -391,9 +389,14 @@ pub(crate) fn timing_port(port: PortSpec, cond: Option<Cond>) -> TimingPortSpec 
     }
 }
 
+/// The entry its constructor accepted, or the rule it broke.
+pub(crate) fn checked<E: Into<Entry>>(entry: Result<E, ModelError>) -> Result<Entry, Failure> {
+    Ok(entry?.into())
+}
+
 pub(crate) fn path_pulse(kind: PulseKind, (path, reject, error): PulseBody<'_>) -> Result<Entry, Failure> {
     let path = path.map(|(source, sink)| (source.to_owned(), sink.to_owned()));
-    Ok(Entry::PathPulse(PathPulse::new(kind, path, reject, error)?))
+    checked(PathPulse::new(kind, path, reject, error))
 }
 
 pub(crate) fn labels(defs: Vec<(String, DelayValues)>, mode: DelayMode) -> Vec<Entry> {
@@ -405,22 +408,6 @@ pub(crate) fn labels(defs: Vec<(String, DelayValues)>, mode: DelayMode) -> Vec<E
 pub(crate) fn label(options: &ParseOptions, at: usize, blocks: Vec<Vec<Entry>>) -> Result<Vec<Entry>, Failure> {
     require(options, at, "LABEL", SdfStandard::Ieee1497)?;
     Ok(blocks.into_iter().flatten().collect())
-}
-
-pub(crate) fn one_port(kind: OnePortKind, port: TimingPortSpec, limit: Values) -> Result<Entry, Failure> {
-    Ok(Entry::OnePortCheck(OnePortCheck::new(kind, port, limit)?))
-}
-
-pub(crate) fn cond_pair(
-    kind: CondPairKind,
-    data: TimingPortSpec,
-    reference: TimingPortSpec,
-    (first, second): (Values, Values),
-    (scond, ccond): (Option<Cond>, Option<Cond>),
-) -> Result<Entry, Failure> {
-    Ok(Entry::CondPairCheck(CondPairCheck::new(
-        kind, data, reference, first, second, scond, ccond,
-    )?))
 }
 
 pub(crate) fn bidirectskew(
@@ -436,15 +423,6 @@ pub(crate) fn bidirectskew(
         first_limit,
         second_limit,
     )?))
-}
-
-pub(crate) fn nochange(
-    control: TimingPortSpec,
-    data: TimingPortSpec,
-    setup: Values,
-    hold: Values,
-) -> Result<Entry, Failure> {
-    Ok(Entry::NoChange(NoChange::new(control, data, setup, hold)?))
 }
 
 pub(crate) fn path_constraint(
@@ -466,51 +444,11 @@ pub(crate) fn path_constraint(
     Ok(Entry::PathConstraint(PathConstraint::new(ports, rise, fall, name)?))
 }
 
-pub(crate) fn path_set(
-    kind: PathSetKind,
-    paths: Vec<ConstraintPath>,
-    rise: Values,
-    fall: Option<Values>,
-) -> Result<Entry, Failure> {
-    Ok(Entry::PathSetConstraint(PathSetConstraint::new(
-        kind, paths, rise, fall,
-    )?))
-}
-
 pub(crate) fn constraint_path(start: &str, end: &str) -> ConstraintPath {
     ConstraintPath {
         start: start.to_owned(),
         end: end.to_owned(),
     }
-}
-
-pub(crate) fn period_constraint(port: &str, limit: Values, exception: Option<Vec<String>>) -> Result<Entry, Failure> {
-    Ok(Entry::PeriodConstraint(PeriodConstraint::new(
-        port.to_owned(),
-        limit,
-        exception.unwrap_or_default(),
-    )?))
-}
-
-pub(crate) fn skew_constraint(port: PortSpec, limit: Values) -> Result<Entry, Failure> {
-    Ok(Entry::SkewConstraint(SkewConstraint::new(port, limit)?))
-}
-
-pub(crate) fn edge_env(
-    kind: EdgeEnvKind,
-    reference: Option<PortSpec>,
-    port: &str,
-    times: [Values; 4],
-) -> Result<Entry, Failure> {
-    Ok(Entry::EdgeEnv(EdgeEnv::new(kind, port.to_owned(), times, reference)?))
-}
-
-pub(crate) fn slack(port: &str, slacks: [Values; 4], period: Option<Number>) -> Result<Entry, Failure> {
-    Ok(Entry::Slack(Slack::new(port.to_owned(), slacks, period)?))
-}
-
-pub(crate) fn waveform(port: &str, period: Number, edges: Vec<WaveformEdge>) -> Result<Entry, Failure> {
-    Ok(Entry::Waveform(Waveform::new(port.to_owned(), period, edges)?))
 }
 
 pub(crate) fn wave_edge(edge: EdgeType, first: Number, second: Option<Number>) -> Result<WaveformEdge, Failure> {
