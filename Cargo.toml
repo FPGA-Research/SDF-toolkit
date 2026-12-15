@@ -9,6 +9,7 @@ repository = "https://github.com/KelvinChung2000/sdf-toolkit"
 
 [workspace.dependencies]
 bigdecimal = "0.4.11"
+derive_more = { version = "2.1", features = ["from"] }
 indexmap = "2.15"
 unicode-general-category = "1.1"
 petgraph = { version = "0.8.3", default-features = false, features = ["std"] }

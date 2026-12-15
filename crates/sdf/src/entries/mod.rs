@@ -29,22 +29,8 @@ macro_rules! entry_kind {
 }
 use entry_kind;
 
-macro_rules! entries {
-    ($($variant:ident($payload:ty)),* $(,)?) => {
-        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-        pub enum Entry {
-            $($variant($payload),)*
-        }
-
-        $(impl From<$payload> for Entry {
-            fn from(entry: $payload) -> Self {
-                Self::$variant(entry)
-            }
-        })*
-    };
-}
-
-entries!(
+#[derive(Clone, Debug, PartialEq, Eq, Hash, derive_more::From)]
+pub enum Entry {
     Iopath(Iopath),
     Port(PortDelay),
     Interconnect(Interconnect),
@@ -65,7 +51,7 @@ entries!(
     Slack(Slack),
     Waveform(Waveform),
     Label(Label),
-);
+}
 
 impl Entry {
     pub const fn entry_type(&self) -> EntryType {

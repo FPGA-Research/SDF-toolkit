@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 bigdecimal.workspace = true
+derive_more.workspace = true
 indexmap.workspace = true
 lalrpop-util.workspace = true
 petgraph.workspace = true

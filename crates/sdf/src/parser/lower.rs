@@ -11,7 +11,7 @@ use crate::number::{Number, format_whole};
 use crate::values::{DelayValues, Delval, Timescale, Values};
 use std::str::FromStr;
 
-#[derive(Debug)]
+#[derive(Debug, derive_more::From)]
 pub(crate) enum Failure {
     Violation {
         at: usize,
@@ -28,14 +28,9 @@ pub(crate) enum Failure {
         declared: SdfStandard,
         asked: SdfStandard,
     },
+    #[from]
     Model(ModelError),
     Value(String),
-}
-
-impl From<ModelError> for Failure {
-    fn from(error: ModelError) -> Self {
-        Self::Model(error)
-    }
 }
 
 impl Failure {
