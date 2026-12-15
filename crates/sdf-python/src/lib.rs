@@ -20,10 +20,8 @@ use sdf::parser::{ParseOptions, SdfStandard};
 use sdf::writer::CellTypeCase;
 
 fn standard(name: &str) -> PyResult<SdfStandard> {
-    [SdfStandard::Ovi30, SdfStandard::Ieee1497]
-        .into_iter()
-        .find(|s| s.cli_name() == name)
-        .ok_or_else(|| PyValueError::new_err(format!("'{name}' is not an SDF standard")))
+    name.parse()
+        .map_err(|_| PyValueError::new_err(format!("'{name}' is not an SDF standard")))
 }
 
 #[pyfunction]

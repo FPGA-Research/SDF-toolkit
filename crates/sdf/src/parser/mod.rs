@@ -11,11 +11,14 @@ use crate::error::ModelError;
 use crate::file::SdfFile;
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
+use strum::{Display, EnumIter, EnumString, IntoEnumIterator};
 
 /// An SDF standard a parse can hold a file to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Display, EnumIter, EnumString)]
 pub enum SdfStandard {
+    #[strum(serialize = "ovi-3.0")]
     Ovi30,
+    #[strum(serialize = "ieee-1497")]
     Ieee1497,
 }
 
@@ -33,13 +36,6 @@ impl SdfStandard {
         match self {
             Self::Ovi30 => "3.0",
             Self::Ieee1497 => "4.0",
-        }
-    }
-
-    pub const fn cli_name(self) -> &'static str {
-        match self {
-            Self::Ovi30 => "ovi-3.0",
-            Self::Ieee1497 => "ieee-1497",
         }
     }
 
@@ -63,17 +59,11 @@ impl SdfStandard {
             .iter()
             .filter_map(|version| sdfversion.find(version).map(|index| (index, *version)))
             .min()?;
-        [Self::Ovi30, Self::Ieee1497]
-            .into_iter()
-            .find(|standard| standard.version() == first.1)
+        Self::iter().find(|standard| standard.version() == first.1)
     }
 
     fn switch(self) -> String {
-        format!(
-            "--standard {} (standard=SDFStandard.{})",
-            self.cli_name(),
-            self.python_name()
-        )
+        format!("--standard {self} (standard=SDFStandard.{})", self.python_name())
     }
 }
 
