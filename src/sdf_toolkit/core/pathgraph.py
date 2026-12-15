@@ -69,51 +69,16 @@ import operator
 import weakref
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from decimal import Decimal
 from itertools import pairwise
-from typing import assert_never
 
 import networkx as nx
 
-from sdf_toolkit.core.checks import (
-    BidirectSkew,
-    Hold,
-    NoChange,
-    Period,
-    Recovery,
-    Recrem,
-    Removal,
-    Setup,
-    SetupHold,
-    Skew,
-    Width,
-)
-from sdf_toolkit.core.delays import (
-    ArcKey,
-    Device,
-    Interconnect,
-    Iopath,
-    NetDelay,
-    PathPulse,
-    PathPulsePercent,
-    Port,
-    PortSpec,
-)
-from sdf_toolkit.core.enums import Corner, DelayMode, EdgeSelect, EntryType, Transition
+from sdf_toolkit._native import timing_arcs
+from sdf_toolkit.core.enums import Corner, EdgeSelect, EntryType, Transition
 from sdf_toolkit.core.identifiers import sdf_escape, sdf_unescape, split_path
-from sdf_toolkit.core.sdffile import Label, SDFFile
-from sdf_toolkit.core.timingenv import (
-    Arrival,
-    Departure,
-    DiffConstraint,
-    PathConstraint,
-    PeriodConstraint,
-    SkewConstraint,
-    Slack,
-    SumConstraint,
-    Waveform,
-)
+from sdf_toolkit.core.sdffile import SDFFile
 from sdf_toolkit.core.values import (
     DelayValues,
     Values,
@@ -239,80 +204,6 @@ def _qualify_pin(instance: str, pin: str, divider: str) -> str:
     return pin
 
 
-@dataclass
-class _ArcTable:
-    """IOPATH and INTERCONNECT arcs, keyed by ArcKey over qualified pins."""
-
-    arcs: dict[ArcKey, TimingEdge] = field(default_factory=dict)
-    into: dict[tuple[EntryType, str], list[ArcKey]] = field(default_factory=dict)
-    iopaths_of: dict[str, list[ArcKey]] = field(default_factory=dict)
-
-    def put(self, key: ArcKey, arc: TimingEdge, mode: DelayMode) -> None:
-        """Set (ABSOLUTE) or add to (INCREMENT) the delay of the arc *key*.
-
-        Raises
-        ------
-        IncrementWithoutBaseError
-            If an INCREMENT comes before any ABSOLUTE entry with its key.
-        """
-        if key not in self.arcs:
-            if mode is DelayMode.INCREMENT:
-                msg = (
-                    f"INCREMENT {key} has no earlier ABSOLUTE entry for the same "
-                    "arc to add to. Write the ABSOLUTE delay before the INCREMENT."
-                )
-                raise IncrementWithoutBaseError(msg)
-            self.into.setdefault((arc.entry_type, arc.sink), []).append(key)
-            if arc.entry_type is EntryType.IOPATH:
-                self.iopaths_of.setdefault(arc.instance, []).append(key)
-            self.arcs[key] = arc
-            return
-        self.apply([key], delay=arc.delay, mode=mode)
-
-    def apply(self, keys: list[ArcKey], *, delay: DelayValues, mode: DelayMode) -> None:
-        """Replace (ABSOLUTE) or add *delay* to (INCREMENT) the delay of *keys*."""
-        for key in keys:
-            arc = self.arcs[key]
-            match mode:
-                case DelayMode.ABSOLUTE:
-                    self.arcs[key] = replace(arc, delay=delay)
-                case DelayMode.INCREMENT:
-                    self.arcs[key] = replace(arc, delay=arc.delay + delay)
-
-
-def _register_arc(
-    entry: Setup | SetupHold, *, cell_type: str, instance: str, divider: str
-) -> TimingEdge:
-    """Return the data-to-clock arc of a setup check, timed by the setup limit.
-
-    Hold adds no arc: it bounds the earliest arrival and is not a propagation
-    cost, and its usually negative value would shorten path sums.
-    """
-    setup = entry.limit if isinstance(entry, Setup) else entry.setup
-    return TimingEdge(
-        source=_qualify_pin(instance, entry.data.port, divider),
-        sink=_qualify_pin(instance, entry.reference.port, divider),
-        delay=DelayValues.of(setup),
-        entry_type=entry.type,
-        cell_type=cell_type,
-        instance=instance,
-    )
-
-
-_Limits = tuple[Values | None, Values | None]
-
-
-def _check_limits(entry: Setup | Hold | SetupHold) -> _Limits:
-    """Return the setup and hold limit of a check, None for a kind it lacks."""
-    match entry:
-        case Setup():
-            return (entry.limit, None)
-        case Hold():
-            return (None, entry.limit)
-        case SetupHold():
-            return (entry.setup, entry.hold)
-
-
 @dataclass(frozen=True, slots=True)
 class RegisterInput:
     """The setup and hold checks between a register data pin and its clock pin.
@@ -418,14 +309,8 @@ _ZERO_DELAY = DelayValues.of(Values.uniform(Decimal(0)))
 
 def _zero_arc(
     *, entry_type: EntryType, source: str, sink: str, cell_type: str, instance: str
-) -> tuple[ArcKey, TimingEdge]:
-    key = ArcKey(
-        type=entry_type,
-        pins=(PortSpec(source), PortSpec(sink)),
-        cond=None,
-        mode=None,
-    )
-    arc = TimingEdge(
+) -> TimingEdge:
+    return TimingEdge(
         source=source,
         sink=sink,
         delay=_ZERO_DELAY,
@@ -433,12 +318,9 @@ def _zero_arc(
         cell_type=cell_type,
         instance=instance,
     )
-    return key, arc
 
 
-def _net_arcs(
-    nets: NetIndex, *, names: _NetlistNames
-) -> Iterator[tuple[ArcKey, TimingEdge]]:
+def _net_arcs(nets: NetIndex, *, names: _NetlistNames) -> Iterator[TimingEdge]:
     """Yield a zero-delay INTERCONNECT arc from each net driver to each sink."""
     for bit, loads in nets.sinks.items():
         if bit not in nets.drivers:
@@ -456,7 +338,7 @@ def _net_arcs(
 
 def _zero_delay_arcs(
     nets: NetIndex, *, names: _NetlistNames, cell_types: frozenset[str]
-) -> Iterator[tuple[ArcKey, TimingEdge]]:
+) -> Iterator[TimingEdge]:
     """Yield a zero-delay IOPATH from each input to each output of *cell_types*."""
     missing = sorted(cell_types - set(nets.cells.values()))
     if missing:
@@ -486,13 +368,19 @@ def _zero_delay_arcs(
                 )
 
 
-def _device_arcs(
-    table: _ArcTable, *, instance: str, output: str | None
-) -> list[ArcKey]:
-    """IOPATH arcs a DEVICE acts on: those into *output*, else all of *instance*."""
-    if output is None:
-        return table.iopaths_of.get(instance, [])
-    return table.into.get((EntryType.IOPATH, output), [])
+def _arc_graph(
+    arcs: Iterable[TimingEdge],
+    *,
+    first_pins: Iterable[str] = (),
+    last_pins: Iterable[str] = (),
+) -> nx.MultiDiGraph:
+    """Return the frozen graph of *arcs*, with pins added before and after them."""
+    graph = nx.MultiDiGraph()
+    graph.add_nodes_from(first_pins)
+    for arc in arcs:
+        graph.add_edge(arc.source, arc.sink, **{ARC_ATTR: arc})
+    graph.add_nodes_from(last_pins)
+    return nx.freeze(graph)
 
 
 def _require_node(graph: nx.MultiDiGraph, node: str) -> None:
@@ -564,216 +452,33 @@ class TimingGraph:
         zero_delay_cells: frozenset[str] = frozenset(),
     ) -> None:
         self.divider = sdf.header.effective_divider
-        self._graph: nx.MultiDiGraph = nx.MultiDiGraph()
-        # Shared with the graphs within() derives, so never changed after _build.
-        self._register_clocks: set[str] = set()
-        self._register_data: set[str] = set()
-        self._register_instances: frozenset[str] = frozenset()
-        self._register_inputs: tuple[RegisterInput, ...] = ()
-        # Every arc in the order it entered the graph, which a derived graph
-        # replays so each pin keeps the order of its arcs both ways.
-        self._arcs: tuple[TimingEdge, ...] = ()
-        # The graphs register_input_timing searches, built on first use.
-        self._data_graph: nx.MultiDiGraph | None = None
-        self._clock_graph: nx.MultiDiGraph | None = None
-        self._build(
-            sdf,
-            traverse_registers=traverse_registers,
-            nets=nets,
-            zero_delay_cells=zero_delay_cells,
-        )
-
-    def _build(
-        self,
-        sdf: SDFFile,
-        *,
-        traverse_registers: bool,
-        nets: NetIndex | None,
-        zero_delay_cells: frozenset[str],
-    ) -> None:
-        """Add the net arcs, apply each delay entry in order, then add the edges."""
-        divider = sdf.header.effective_divider
-        table = _ArcTable()
         if nets is None and zero_delay_cells:
             msg = (
                 f"Zero-delay cell types {sorted(zero_delay_cells)} need the "
                 "netlist to find their pins. Pass nets=NetIndex.of(...) as well."
             )
             raise TimingGraphError(msg)
+        base: list[TimingEdge] = []
         if nets is not None:
-            names = _NetlistNames.of(sdf, nets=nets, divider=divider)
-            for key, arc in (
-                *_net_arcs(nets, names=names),
-                *_zero_delay_arcs(nets, names=names, cell_types=zero_delay_cells),
-            ):
-                table.put(key, arc, DelayMode.ABSOLUTE)
-        register_arcs: dict[ArcKey, TimingEdge] = {}
-        # (data, clock) -> check key -> (setup, hold) limits; a later check
-        # with the same key replaces the earlier one in place.
-        checks: dict[tuple[str, str], dict[ArcKey, _Limits]] = {}
-        register_instances: set[str] = set()
-        absolute_ports: set[str] = set()
-        devices: list[tuple[str, str | None]] = []
-
-        for cell_type, instances in sdf.cells.items():
-            for instance, entries in instances.items():
-                if instance == "*":
-                    msg = (
-                        f"Cell {cell_type!r} uses (INSTANCE *), which matches every "
-                        "instance of the cell type rather than naming one, so its "
-                        "pins have no place in the timing graph. Expand the "
-                        "wildcard into concrete INSTANCE paths first."
-                    )
-                    raise WildcardInstanceError(msg)
-                pin = functools.partial(_qualify_pin, instance, divider=divider)
-                for entry in entries:
-                    match entry:
-                        case Iopath() | Interconnect():
-                            source, sink = (
-                                p.replace(port=pin(p.port)) for p in entry.pins
-                            )
-                            arc = TimingEdge(
-                                source=source.port,
-                                sink=sink.port,
-                                delay=entry.delay,
-                                entry_type=entry.type,
-                                cell_type=cell_type,
-                                instance=instance,
-                            )
-                            key = ArcKey(
-                                type=entry.type,
-                                pins=(source, sink),
-                                cond=entry.cond,
-                                mode=None,
-                            )
-                            table.put(key, arc, entry.mode)
-                        case Port() | Device() if entry.cond is not None:
-                            msg = (
-                                f"{entry.key} in instance {instance!r} carries a "
-                                "COND, but IEEE 1497 conditions only IOPATH delays, "
-                                "so the arcs it would act on are undefined. Remove "
-                                "the COND or write the delay as an IOPATH."
-                            )
-                            raise ConditionalPinDelayError(msg)
-                        case Port():
-                            target = pin(entry.port.port)
-                            keys = table.into.get((EntryType.INTERCONNECT, target), [])
-                            if entry.mode is DelayMode.ABSOLUTE:
-                                absolute_ports.add(target)
-                            elif not keys and target not in absolute_ports:
-                                msg = (
-                                    f"INCREMENT PORT {target!r} has no INTERCONNECT "
-                                    "arc into the pin and no earlier ABSOLUTE PORT "
-                                    "to add to. Write the ABSOLUTE delay first."
-                                )
-                                raise IncrementWithoutBaseError(msg)
-                            table.apply(keys, delay=entry.delay, mode=entry.mode)
-                        case Device():
-                            output = (
-                                None if entry.output is None else pin(entry.output.port)
-                            )
-                            keys = _device_arcs(table, instance=instance, output=output)
-                            if entry.mode is DelayMode.INCREMENT and not keys:
-                                msg = (
-                                    f"INCREMENT DEVICE in instance {instance!r} has "
-                                    "no earlier IOPATH arc to add to. Write the "
-                                    "IOPATH entries before the DEVICE."
-                                )
-                                raise IncrementWithoutBaseError(msg)
-                            table.apply(keys, delay=entry.delay, mode=entry.mode)
-                            devices.append((instance, output))
-                        case NetDelay():
-                            msg = (
-                                f"{entry.key} in instance {instance!r} times every "
-                                "source to every load of its net, but the graph "
-                                "holds pins and arcs, not nets. Write the net as "
-                                "INTERCONNECT entries, one per load."
-                            )
-                            raise NetDelayError(msg)
-                        case PathPulse() | PathPulsePercent():
-                            # Pulse limits filter glitches; the arc delay stays.
-                            pass
-                        case Setup() | Hold() | SetupHold():
-                            key = entry.key.replace(
-                                pins=tuple(
-                                    p.replace(port=pin(p.port)) for p in entry.pins
-                                )
-                            )
-                            register_instances.add(instance)
-                            pair = (pin(entry.data.port), pin(entry.reference.port))
-                            checks.setdefault(pair, {})[key] = _check_limits(entry)
-                            if isinstance(entry, Hold):
-                                continue
-                            arc = _register_arc(
-                                entry,
-                                cell_type=cell_type,
-                                instance=instance,
-                                divider=divider,
-                            )
-                            self._register_data.add(arc.source)
-                            self._register_clocks.add(arc.sink)
-                            if traverse_registers:
-                                register_arcs[key] = arc
-                        case (
-                            Recovery()
-                            | Removal()
-                            | Recrem()
-                            | Skew()
-                            | BidirectSkew()
-                            | NoChange()
-                            | Width()
-                            | Period()
-                        ):
-                            # A check bounds when a signal may change; it times no arc.
-                            pass
-                        case (
-                            PathConstraint()
-                            | SumConstraint()
-                            | DiffConstraint()
-                            | PeriodConstraint()
-                            | SkewConstraint()
-                            | Arrival()
-                            | Departure()
-                            | Slack()
-                            | Waveform()
-                        ):
-                            # A constraint is a goal for the path, not an arc on it.
-                            pass
-                        case Label():
-                            # A LABEL sets a model variable that no SDF arc names.
-                            pass
-                        case _:
-                            assert_never(entry)
-
-        for instance, output in devices:
-            if not _device_arcs(table, instance=instance, output=output):
-                where = f"output {output!r}" if output else f"instance {instance!r}"
-                msg = (
-                    f"DEVICE delay of {where} has no IOPATH arc to apply to, and "
-                    "SDF does not name the cell inputs it times. Write IOPATH "
-                    "entries for the cell."
-                )
-                raise UnplacedDeviceDelayError(msg)
-
-        self._arcs = (*table.arcs.values(), *register_arcs.values())
-        for arc in self._arcs:
-            self._graph.add_edge(arc.source, arc.sink, **{ARC_ATTR: arc})
-        # Every pin a register check names is a pin of the graph, with or
-        # without the arcs traverse_registers adds; adding them last keeps
-        # the order of the pins the arcs bring in.
-        for data, clock in checks:
-            self._graph.add_nodes_from((data, clock))
-        self._register_instances = frozenset(register_instances)
-        self._register_inputs = tuple(
-            RegisterInput(
-                data=data,
-                clock=clock,
-                setup=tuple(setup for setup, _ in limits.values() if setup is not None),
-                hold=tuple(hold for _, hold in limits.values() if hold is not None),
-            )
-            for (data, clock), limits in checks.items()
+            names = _NetlistNames.of(sdf, nets=nets, divider=self.divider)
+            base += _net_arcs(nets, names=names)
+            base += _zero_delay_arcs(nets, names=names, cell_types=zero_delay_cells)
+        built = timing_arcs(sdf, base=base, traverse_registers=traverse_registers)
+        self._arcs = built.arcs
+        self._register_inputs = built.register_inputs
+        self._register_instances = built.register_instances
+        self._register_data = built.register_data
+        self._register_clocks = built.register_clocks
+        self._graph = _arc_graph(
+            self._arcs,
+            last_pins=(
+                pin
+                for register in self._register_inputs
+                for pin in (register.data, register.clock)
+            ),
         )
-        nx.freeze(self._graph)
+        self._data_graph: nx.MultiDiGraph | None = None
+        self._clock_graph: nx.MultiDiGraph | None = None
 
     @property
     def graph(self) -> nx.MultiDiGraph:
@@ -1299,22 +1004,19 @@ class TimingGraph:
         under half of them, and its copy would order the arcs into a pin by
         their source pins.
         """
-        graph = nx.MultiDiGraph()
-        graph.add_nodes_from(pin for pin in self._graph if pins(pin))
         kept = tuple(
             arc
             for arc in self._arcs
             if pins(arc.source) and pins(arc.sink) and arcs(arc)
         )
-        for arc in kept:
-            graph.add_edge(arc.source, arc.sink, **{ARC_ATTR: arc})
         derived = copy.copy(self)
         # derived is a copy of self, so these are this class's own attributes.
-        derived._graph = graph  # noqa: SLF001
+        derived._graph = _arc_graph(  # noqa: SLF001
+            kept, first_pins=filter(pins, self._graph)
+        )
         derived._arcs = kept  # noqa: SLF001
         derived._data_graph = None  # noqa: SLF001
         derived._clock_graph = None  # noqa: SLF001
-        nx.freeze(graph)
         if register_inputs is not None:
             derived._register_inputs = register_inputs  # noqa: SLF001
         return derived

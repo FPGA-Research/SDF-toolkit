@@ -1,16 +1,36 @@
+use crate::values::arithmetic_error;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFrozenSet};
-use sdf::ModelError;
 use sdf::parser::ParseError;
+use sdf::{GraphError, ModelError};
 
 pyo3::import_exception!(sdf_toolkit.core.values, SDFModelError);
 pyo3::import_exception!(sdf_toolkit.core.values, MissingDelayError);
 pyo3::import_exception!(sdf_toolkit.core.values, UnalignableDelayError);
+pyo3::import_exception!(sdf_toolkit.core.pathgraph, WildcardInstanceError);
+pyo3::import_exception!(sdf_toolkit.core.pathgraph, IncrementWithoutBaseError);
+pyo3::import_exception!(sdf_toolkit.core.pathgraph, UnplacedDeviceDelayError);
+pyo3::import_exception!(sdf_toolkit.core.pathgraph, ConditionalPinDelayError);
+pyo3::import_exception!(sdf_toolkit.core.pathgraph, NetDelayError);
 pyo3::import_exception!(sdf_toolkit.parser.errors, StandardMismatchError);
 
 pub fn model_error(error: ModelError) -> PyErr {
     SDFModelError::new_err(error.0)
+}
+
+pub fn graph_error(error: GraphError) -> PyErr {
+    let message = error.to_string();
+    match error {
+        GraphError::WildcardInstance { .. } => WildcardInstanceError::new_err(message),
+        GraphError::IncrementArcWithoutBase { .. }
+        | GraphError::IncrementPortWithoutBase { .. }
+        | GraphError::IncrementDeviceWithoutBase { .. } => IncrementWithoutBaseError::new_err(message),
+        GraphError::ConditionalPinDelay { .. } => ConditionalPinDelayError::new_err(message),
+        GraphError::NetDelay { .. } => NetDelayError::new_err(message),
+        GraphError::UnplacedDevice { .. } => UnplacedDeviceDelayError::new_err(message),
+        GraphError::Arithmetic(error) => arithmetic_error(error),
+    }
 }
 
 fn positioned(

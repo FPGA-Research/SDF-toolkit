@@ -7,6 +7,7 @@ mod delays;
 mod enums;
 mod errors;
 mod file;
+mod graph;
 mod sdffile;
 mod timingenv;
 mod values;
@@ -116,6 +117,8 @@ fn field_values<'py>(model: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> 
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(parse_sdf, module)?)?;
     module.add_function(wrap_pyfunction!(emit_sdf, module)?)?;
+    module.add_function(wrap_pyfunction!(graph::timing_arcs, module)?)?;
+    module.add_class::<graph::PyTimingArcs>()?;
     module.add_class::<values::PyTimescale>()?;
     module.add_class::<values::PyValues>()?;
     module.add_class::<values::PyPulseLimits>()?;

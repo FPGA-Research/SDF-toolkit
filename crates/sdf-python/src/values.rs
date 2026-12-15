@@ -186,7 +186,7 @@ fn delay_repr(delay: &DelayValues) -> String {
     )
 }
 
-fn arithmetic_error(error: DelayArithmeticError) -> PyErr {
+pub fn arithmetic_error(error: DelayArithmeticError) -> PyErr {
     match error {
         DelayArithmeticError::PulseLimits(error) => model_error(error),
         DelayArithmeticError::Unalignable(error) => UnalignableDelayError::new_err(error.0),

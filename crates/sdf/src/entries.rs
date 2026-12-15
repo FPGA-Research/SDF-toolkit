@@ -78,6 +78,10 @@ impl ArcKey {
         }
     }
 
+    pub fn between(entry_type: EntryType, source: &str, sink: &str) -> Self {
+        Self::of_ports(entry_type, [PortSpec::plain(source), PortSpec::plain(sink)])
+    }
+
     fn of_ports(entry_type: EntryType, ports: impl IntoIterator<Item = PortSpec>) -> Self {
         Self::of(entry_type, ports.into_iter().map(Pin::Port).collect())
     }

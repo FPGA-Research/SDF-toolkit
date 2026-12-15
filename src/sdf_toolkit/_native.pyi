@@ -13,6 +13,7 @@ from sdf_toolkit.core.enums import (
     TimeUnit,
     Transition,
 )
+from sdf_toolkit.core.pathgraph import RegisterInput, TimingEdge
 from sdf_toolkit.core.values import Number
 
 __all__ = [
@@ -53,6 +54,7 @@ __all__ = [
     "Slack",
     "SumConstraint",
     "Timescale",
+    "TimingArcs",
     "TimingPortSpec",
     "Values",
     "Waveform",
@@ -61,6 +63,7 @@ __all__ = [
     "emit_sdf",
     "field_values",
     "parse_sdf",
+    "timing_arcs",
 ]
 
 type _Model = (
@@ -105,6 +108,9 @@ type _Model = (
 
 def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
 def parse_sdf(text: str, *, standard: str | None, loose_cond: bool) -> SDFFile: ...
+def timing_arcs(
+    sdf: SDFFile, *, base: Sequence[TimingEdge], traverse_registers: bool
+) -> TimingArcs: ...
 def field_values(model: _Model) -> dict[str, object]: ...
 
 type _Entry = (
@@ -137,6 +143,14 @@ type _Entry = (
     | Waveform
     | Label
 )
+
+@final
+class TimingArcs:
+    arcs: Final[tuple[TimingEdge, ...]]
+    register_inputs: Final[tuple[RegisterInput, ...]]
+    register_instances: Final[frozenset[str]]
+    register_data: Final[frozenset[str]]
+    register_clocks: Final[frozenset[str]]
 
 @final
 class SDFFile:

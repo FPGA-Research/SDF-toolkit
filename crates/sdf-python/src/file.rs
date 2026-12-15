@@ -117,7 +117,7 @@ fn entry_of(entry: &Bound<'_, PyAny>) -> PyResult<Entry> {
         PyLabel
     );
     Err(PyTypeError::new_err(format!(
-        "The SDF writer has no form for an entry of type {}",
+        "{} is not an SDF entry class",
         entry.get_type().name()?
     )))
 }
