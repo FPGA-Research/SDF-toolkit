@@ -1,7 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from decimal import Decimal
-from typing import Any, ClassVar, Final, final, type_check_only
+from typing import Any, ClassVar, Final, Self, final, type_check_only
 
 from sdf_toolkit.core.enums import (
     Corner,
@@ -123,6 +123,129 @@ class _Frozen:
     def __hash__(self) -> int: ...
     def __getnewargs_ex__(self) -> tuple[tuple[object, ...], dict[str, object]]: ...
 
+@type_check_only
+class _EntryBase(_Frozen):
+    __match_args__: Final = ()
+    type: ClassVar[EntryType]
+    key: Final[ArcKey]
+
+@type_check_only
+class _PortEntry(_EntryBase):
+    pins: Final[tuple[PortSpec, ...]]
+
+@type_check_only
+class _TimingEntry(_EntryBase):
+    pins: Final[tuple[TimingPortSpec, ...]]
+
+@type_check_only
+class _DelayEntry(_PortEntry):
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    cond: Final[Cond | CondElse | None]
+
+@type_check_only
+class _PathPulse(_PortEntry):
+    def __new__(
+        cls,
+        *,
+        path: tuple[str, str] | None,
+        reject: Values,
+        error: Values | None = None,
+    ) -> Self: ...
+    path: Final[tuple[str, str] | None]
+    reject: Final[Values]
+    error: Final[Values | None]
+    def replace(
+        self,
+        *,
+        path: tuple[str, str] | None = ...,
+        reject: Values = ...,
+        error: Values | None = ...,
+    ) -> Self: ...
+
+@type_check_only
+class _LimitCheck(_TimingEntry):
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        limit: Values,
+    ) -> Self: ...
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Self: ...
+
+@type_check_only
+class _CondPairCheck(_TimingEntry):
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    scond: Final[Cond | None]
+    ccond: Final[Cond | None]
+
+@type_check_only
+class _OnePortCheck(_TimingEntry):
+    def __new__(cls, *, port: TimingPortSpec, limit: Values) -> Self: ...
+    port: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(self, *, port: TimingPortSpec = ..., limit: Values = ...) -> Self: ...
+
+@type_check_only
+class _PathSetConstraint(_PortEntry):
+    def __new__(
+        cls,
+        *,
+        paths: Sequence[ConstraintPath],
+        rise: Values,
+        fall: Values | None = None,
+    ) -> Self: ...
+    paths: Final[tuple[ConstraintPath, ...]]
+    rise: Final[Values]
+    fall: Final[Values | None]
+    def replace(
+        self,
+        *,
+        paths: Sequence[ConstraintPath] = ...,
+        rise: Values = ...,
+        fall: Values | None = ...,
+    ) -> Self: ...
+
+@type_check_only
+class _EdgeEnv(_PortEntry):
+    def __new__(
+        cls,
+        *,
+        port: str,
+        earliest_rise: Values,
+        latest_rise: Values,
+        earliest_fall: Values,
+        latest_fall: Values,
+        reference: PortSpec | None = None,
+    ) -> Self: ...
+    port: Final[str]
+    earliest_rise: Final[Values]
+    latest_rise: Final[Values]
+    earliest_fall: Final[Values]
+    latest_fall: Final[Values]
+    reference: Final[PortSpec | None]
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        earliest_rise: Values = ...,
+        latest_rise: Values = ...,
+        earliest_fall: Values = ...,
+        latest_fall: Values = ...,
+        reference: PortSpec | None = ...,
+    ) -> Self: ...
+
 @final
 class Arrivals:
     def __new__(
@@ -160,8 +283,7 @@ class TimingGraph:
     def build(
         sdf: SDFFile, *, base: Sequence[TimingEdge], traverse_registers: bool
     ) -> TimingGraph: ...
-    @property
-    def divider(self) -> Divider: ...
+    divider: Final[Divider]
     def pins(self) -> list[str]: ...
     def arcs(self) -> list[TimingEdge]: ...
     def edges(self) -> list[TimingEdge]: ...
@@ -248,15 +370,12 @@ class SDFFile:
 @final
 class Timescale(_Frozen):
     __match_args__: Final = ("value", "unit")
+    value: Final[int]
+    unit: Final[TimeUnit]
+    femtoseconds: Final[int]
     def __new__(cls, value: Number, unit: TimeUnit) -> Timescale: ...
     @classmethod
     def parse(cls, text: str) -> Timescale: ...
-    @property
-    def value(self) -> int: ...
-    @property
-    def unit(self) -> TimeUnit: ...
-    @property
-    def femtoseconds(self) -> int: ...
     def replace(self, *, value: Number = ..., unit: TimeUnit = ...) -> Timescale: ...
 
 @final
@@ -270,12 +389,9 @@ class Values(_Frozen):
     ) -> Values: ...
     @classmethod
     def uniform(cls, value: Number) -> Values: ...
-    @property
-    def min(self) -> Decimal | None: ...
-    @property
-    def typ(self) -> Decimal | None: ...
-    @property
-    def max(self) -> Decimal | None: ...
+    min: Final[Decimal | None]
+    typ: Final[Decimal | None]
+    max: Final[Decimal | None]
     def at(self, corner: Corner) -> Decimal | None: ...
     def is_empty(self) -> bool: ...
     def to_dict(self) -> dict[str, Decimal | None]: ...
@@ -298,10 +414,8 @@ class Values(_Frozen):
 class PulseLimits(_Frozen):
     __match_args__: Final = ("reject", "error")
     def __new__(cls, reject: Values, error: Values | None = None) -> PulseLimits: ...
-    @property
-    def reject(self) -> Values: ...
-    @property
-    def error(self) -> Values | None: ...
+    reject: Final[Values]
+    error: Final[Values | None]
     def map(self, fn: Callable[[Decimal], Number]) -> PulseLimits: ...
     def approx_eq(self, other: PulseLimits, tolerance: Number = ...) -> bool: ...
     def replace(
@@ -324,10 +438,8 @@ class DelayValues(_Frozen):
         rvalues: Sequence[Values],
         limits: Sequence[PulseLimits | None] | None = None,
     ) -> DelayValues: ...
-    @property
-    def rvalues(self) -> tuple[Values, ...]: ...
-    @property
-    def limits(self) -> tuple[PulseLimits | None, ...] | None: ...
+    rvalues: Final[tuple[Values, ...]]
+    limits: Final[tuple[PulseLimits | None, ...] | None]
     def for_transition(self, transition: Transition) -> Values: ...
     def scalar(self, *, corner: Corner = ..., edge: EdgeSelect = ...) -> Decimal: ...
     def aligned(
@@ -354,10 +466,8 @@ class Cond(_Frozen):
         equation: str,
         name: str | None = None,
     ) -> Cond: ...
-    @property
-    def equation(self) -> str: ...
-    @property
-    def name(self) -> str | None: ...
+    equation: Final[str]
+    name: Final[str | None]
     def replace(
         self,
         *,
@@ -381,10 +491,8 @@ class PortSpec(_Frozen):
         port: str,
         edge: EdgeType | None = None,
     ) -> PortSpec: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def edge(self) -> EdgeType | None: ...
+    port: Final[str]
+    edge: Final[EdgeType | None]
     def replace(
         self,
         *,
@@ -401,12 +509,9 @@ class TimingPortSpec(_Frozen):
         edge: EdgeType | None = None,
         cond: Cond | None = None,
     ) -> TimingPortSpec: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def edge(self) -> EdgeType | None: ...
-    @property
-    def cond(self) -> Cond | None: ...
+    port: Final[str]
+    edge: Final[EdgeType | None]
+    cond: Final[Cond | None]
     def replace(
         self,
         *,
@@ -422,8 +527,7 @@ class Retain(_Frozen):
         cls,
         delay: DelayValues,
     ) -> Retain: ...
-    @property
-    def delay(self) -> DelayValues: ...
+    delay: Final[DelayValues]
     def map(self, fn: Callable[[Decimal], Number]) -> Retain: ...
     def replace(
         self,
@@ -444,20 +548,13 @@ class ArcKey(_Frozen):
         ccond: Cond | None = None,
         name: str | None = None,
     ) -> ArcKey: ...
-    @property
-    def type(self) -> EntryType: ...
-    @property
-    def pins(self) -> tuple[PortSpec | TimingPortSpec, ...]: ...
-    @property
-    def cond(self) -> Cond | CondElse | None: ...
-    @property
-    def mode(self) -> DelayMode | None: ...
-    @property
-    def scond(self) -> Cond | None: ...
-    @property
-    def ccond(self) -> Cond | None: ...
-    @property
-    def name(self) -> str | None: ...
+    type: Final[EntryType]
+    pins: Final[tuple[PortSpec | TimingPortSpec, ...]]
+    cond: Final[Cond | CondElse | None]
+    mode: Final[DelayMode | None]
+    scond: Final[Cond | None]
+    ccond: Final[Cond | None]
+    name: Final[str | None]
     def replace(
         self,
         *,
@@ -471,9 +568,7 @@ class ArcKey(_Frozen):
     ) -> ArcKey: ...
 
 @final
-class Iopath(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Iopath(_DelayEntry):
     def __new__(
         cls,
         *,
@@ -484,22 +579,9 @@ class Iopath(_Frozen):
         output: PortSpec,
         retain: Sequence[Retain] = (),
     ) -> Iopath: ...
-    @property
-    def mode(self) -> DelayMode: ...
-    @property
-    def delay(self) -> DelayValues: ...
-    @property
-    def cond(self) -> Cond | CondElse | None: ...
-    @property
-    def input(self) -> PortSpec: ...
-    @property
-    def output(self) -> PortSpec: ...
-    @property
-    def retain(self) -> tuple[Retain, ...]: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    input: Final[PortSpec]
+    output: Final[PortSpec]
+    retain: Final[tuple[Retain, ...]]
     def replace(
         self,
         *,
@@ -512,9 +594,7 @@ class Iopath(_Frozen):
     ) -> Iopath: ...
 
 @final
-class Port(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Port(_DelayEntry):
     def __new__(
         cls,
         *,
@@ -523,18 +603,7 @@ class Port(_Frozen):
         cond: Cond | CondElse | None = None,
         port: PortSpec,
     ) -> Port: ...
-    @property
-    def mode(self) -> DelayMode: ...
-    @property
-    def delay(self) -> DelayValues: ...
-    @property
-    def cond(self) -> Cond | CondElse | None: ...
-    @property
-    def port(self) -> PortSpec: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    port: Final[PortSpec]
     def replace(
         self,
         *,
@@ -545,9 +614,7 @@ class Port(_Frozen):
     ) -> Port: ...
 
 @final
-class Interconnect(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Interconnect(_DelayEntry):
     def __new__(
         cls,
         *,
@@ -557,20 +624,8 @@ class Interconnect(_Frozen):
         source: PortSpec,
         load: PortSpec,
     ) -> Interconnect: ...
-    @property
-    def mode(self) -> DelayMode: ...
-    @property
-    def delay(self) -> DelayValues: ...
-    @property
-    def cond(self) -> Cond | CondElse | None: ...
-    @property
-    def source(self) -> PortSpec: ...
-    @property
-    def load(self) -> PortSpec: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    source: Final[PortSpec]
+    load: Final[PortSpec]
     def replace(
         self,
         *,
@@ -582,9 +637,7 @@ class Interconnect(_Frozen):
     ) -> Interconnect: ...
 
 @final
-class Device(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Device(_DelayEntry):
     def __new__(
         cls,
         *,
@@ -593,18 +646,7 @@ class Device(_Frozen):
         cond: Cond | CondElse | None = None,
         output: PortSpec | None,
     ) -> Device: ...
-    @property
-    def mode(self) -> DelayMode: ...
-    @property
-    def delay(self) -> DelayValues: ...
-    @property
-    def cond(self) -> Cond | CondElse | None: ...
-    @property
-    def output(self) -> PortSpec | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    output: Final[PortSpec | None]
     def replace(
         self,
         *,
@@ -615,9 +657,7 @@ class Device(_Frozen):
     ) -> Device: ...
 
 @final
-class NetDelay(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class NetDelay(_DelayEntry):
     def __new__(
         cls,
         *,
@@ -626,18 +666,7 @@ class NetDelay(_Frozen):
         cond: Cond | CondElse | None = None,
         net: str,
     ) -> NetDelay: ...
-    @property
-    def mode(self) -> DelayMode: ...
-    @property
-    def delay(self) -> DelayValues: ...
-    @property
-    def cond(self) -> Cond | CondElse | None: ...
-    @property
-    def net(self) -> str: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    net: Final[str]
     def replace(
         self,
         *,
@@ -648,183 +677,25 @@ class NetDelay(_Frozen):
     ) -> NetDelay: ...
 
 @final
-class PathPulse(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        path: tuple[str, str] | None,
-        reject: Values,
-        error: Values | None = None,
-    ) -> PathPulse: ...
-    @property
-    def path(self) -> tuple[str, str] | None: ...
-    @property
-    def reject(self) -> Values: ...
-    @property
-    def error(self) -> Values | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        path: tuple[str, str] | None = ...,
-        reject: Values = ...,
-        error: Values | None = ...,
-    ) -> PathPulse: ...
+class PathPulse(_PathPulse): ...
 
 @final
-class PathPulsePercent(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        path: tuple[str, str] | None,
-        reject: Values,
-        error: Values | None = None,
-    ) -> PathPulsePercent: ...
-    @property
-    def path(self) -> tuple[str, str] | None: ...
-    @property
-    def reject(self) -> Values: ...
-    @property
-    def error(self) -> Values | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        path: tuple[str, str] | None = ...,
-        reject: Values = ...,
-        error: Values | None = ...,
-    ) -> PathPulsePercent: ...
+class PathPulsePercent(_PathPulse): ...
 
 @final
-class Setup(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        limit: Values,
-    ) -> Setup: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def reference(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Setup: ...
+class Setup(_LimitCheck): ...
 
 @final
-class Hold(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        limit: Values,
-    ) -> Hold: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def reference(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Hold: ...
+class Hold(_LimitCheck): ...
 
 @final
-class Recovery(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        limit: Values,
-    ) -> Recovery: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def reference(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Recovery: ...
+class Recovery(_LimitCheck): ...
 
 @final
-class Removal(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        limit: Values,
-    ) -> Removal: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def reference(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Removal: ...
+class Removal(_LimitCheck): ...
 
 @final
-class SetupHold(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class SetupHold(_CondPairCheck):
     def __new__(
         cls,
         *,
@@ -835,22 +706,8 @@ class SetupHold(_Frozen):
         setup: Values,
         hold: Values,
     ) -> SetupHold: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def reference(self) -> TimingPortSpec: ...
-    @property
-    def scond(self) -> Cond | None: ...
-    @property
-    def ccond(self) -> Cond | None: ...
-    @property
-    def setup(self) -> Values: ...
-    @property
-    def hold(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    setup: Final[Values]
+    hold: Final[Values]
     def replace(
         self,
         *,
@@ -863,9 +720,7 @@ class SetupHold(_Frozen):
     ) -> SetupHold: ...
 
 @final
-class Recrem(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Recrem(_CondPairCheck):
     def __new__(
         cls,
         *,
@@ -876,22 +731,8 @@ class Recrem(_Frozen):
         recovery: Values,
         removal: Values,
     ) -> Recrem: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def reference(self) -> TimingPortSpec: ...
-    @property
-    def scond(self) -> Cond | None: ...
-    @property
-    def ccond(self) -> Cond | None: ...
-    @property
-    def recovery(self) -> Values: ...
-    @property
-    def removal(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    recovery: Final[Values]
+    removal: Final[Values]
     def replace(
         self,
         *,
@@ -904,9 +745,7 @@ class Recrem(_Frozen):
     ) -> Recrem: ...
 
 @final
-class Skew(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Skew(_TimingEntry):
     def __new__(
         cls,
         *,
@@ -914,16 +753,9 @@ class Skew(_Frozen):
         check: TimingPortSpec,
         limit: Values,
     ) -> Skew: ...
-    @property
-    def stamp(self) -> TimingPortSpec: ...
-    @property
-    def check(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    stamp: Final[TimingPortSpec]
+    check: Final[TimingPortSpec]
+    limit: Final[Values]
     def replace(
         self,
         *,
@@ -933,9 +765,7 @@ class Skew(_Frozen):
     ) -> Skew: ...
 
 @final
-class BidirectSkew(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class BidirectSkew(_TimingEntry):
     def __new__(
         cls,
         *,
@@ -944,18 +774,10 @@ class BidirectSkew(_Frozen):
         first_limit: Values,
         second_limit: Values,
     ) -> BidirectSkew: ...
-    @property
-    def first(self) -> TimingPortSpec: ...
-    @property
-    def second(self) -> TimingPortSpec: ...
-    @property
-    def first_limit(self) -> Values: ...
-    @property
-    def second_limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    first: Final[TimingPortSpec]
+    second: Final[TimingPortSpec]
+    first_limit: Final[Values]
+    second_limit: Final[Values]
     def replace(
         self,
         *,
@@ -966,9 +788,7 @@ class BidirectSkew(_Frozen):
     ) -> BidirectSkew: ...
 
 @final
-class NoChange(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class NoChange(_TimingEntry):
     def __new__(
         cls,
         *,
@@ -977,18 +797,10 @@ class NoChange(_Frozen):
         setup: Values,
         hold: Values,
     ) -> NoChange: ...
-    @property
-    def control(self) -> TimingPortSpec: ...
-    @property
-    def data(self) -> TimingPortSpec: ...
-    @property
-    def setup(self) -> Values: ...
-    @property
-    def hold(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    control: Final[TimingPortSpec]
+    data: Final[TimingPortSpec]
+    setup: Final[Values]
+    hold: Final[Values]
     def replace(
         self,
         *,
@@ -999,59 +811,13 @@ class NoChange(_Frozen):
     ) -> NoChange: ...
 
 @final
-class Width(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        port: TimingPortSpec,
-        limit: Values,
-    ) -> Width: ...
-    @property
-    def port(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        port: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Width: ...
+class Width(_OnePortCheck): ...
 
 @final
-class Period(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        port: TimingPortSpec,
-        limit: Values,
-    ) -> Period: ...
-    @property
-    def port(self) -> TimingPortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[TimingPortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        port: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Period: ...
+class Period(_OnePortCheck): ...
 
 @final
-class PathConstraint(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class PathConstraint(_EntryBase):
     def __new__(
         cls,
         *,
@@ -1060,16 +826,10 @@ class PathConstraint(_Frozen):
         fall: Values,
         name: str | None = None,
     ) -> PathConstraint: ...
-    @property
-    def ports(self) -> tuple[str, ...]: ...
-    @property
-    def rise(self) -> Values: ...
-    @property
-    def fall(self) -> Values: ...
-    @property
-    def name(self) -> str | None: ...
-    @property
-    def key(self) -> ArcKey: ...
+    ports: Final[tuple[str, ...]]
+    rise: Final[Values]
+    fall: Final[Values]
+    name: Final[str | None]
     def replace(
         self,
         *,
@@ -1082,85 +842,19 @@ class PathConstraint(_Frozen):
 @final
 class ConstraintPath(_Frozen):
     __match_args__: Final = ()
-    def __new__(
-        cls,
-        *,
-        start: str,
-        end: str,
-    ) -> ConstraintPath: ...
-    @property
-    def start(self) -> str: ...
-    @property
-    def end(self) -> str: ...
-    def replace(
-        self,
-        *,
-        start: str = ...,
-        end: str = ...,
-    ) -> ConstraintPath: ...
+    def __new__(cls, *, start: str, end: str) -> ConstraintPath: ...
+    start: Final[str]
+    end: Final[str]
+    def replace(self, *, start: str = ..., end: str = ...) -> ConstraintPath: ...
 
 @final
-class SumConstraint(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        paths: Sequence[ConstraintPath],
-        rise: Values,
-        fall: Values | None = None,
-    ) -> SumConstraint: ...
-    @property
-    def paths(self) -> tuple[ConstraintPath, ...]: ...
-    @property
-    def rise(self) -> Values: ...
-    @property
-    def fall(self) -> Values | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        paths: Sequence[ConstraintPath] = ...,
-        rise: Values = ...,
-        fall: Values | None = ...,
-    ) -> SumConstraint: ...
+class SumConstraint(_PathSetConstraint): ...
 
 @final
-class DiffConstraint(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        paths: Sequence[ConstraintPath],
-        rise: Values,
-        fall: Values | None = None,
-    ) -> DiffConstraint: ...
-    @property
-    def paths(self) -> tuple[ConstraintPath, ...]: ...
-    @property
-    def rise(self) -> Values: ...
-    @property
-    def fall(self) -> Values | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        paths: Sequence[ConstraintPath] = ...,
-        rise: Values = ...,
-        fall: Values | None = ...,
-    ) -> DiffConstraint: ...
+class DiffConstraint(_PathSetConstraint): ...
 
 @final
-class PeriodConstraint(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class PeriodConstraint(_PortEntry):
     def __new__(
         cls,
         *,
@@ -1168,16 +862,9 @@ class PeriodConstraint(_Frozen):
         limit: Values,
         exception: Sequence[str] = (),
     ) -> PeriodConstraint: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def exception(self) -> tuple[str, ...]: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    port: Final[str]
+    limit: Final[Values]
+    exception: Final[tuple[str, ...]]
     def replace(
         self,
         *,
@@ -1187,116 +874,22 @@ class PeriodConstraint(_Frozen):
     ) -> PeriodConstraint: ...
 
 @final
-class SkewConstraint(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        port: PortSpec,
-        limit: Values,
-    ) -> SkewConstraint: ...
-    @property
-    def port(self) -> PortSpec: ...
-    @property
-    def limit(self) -> Values: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+class SkewConstraint(_PortEntry):
+    def __new__(cls, *, port: PortSpec, limit: Values) -> SkewConstraint: ...
+    port: Final[PortSpec]
+    limit: Final[Values]
     def replace(
-        self,
-        *,
-        port: PortSpec = ...,
-        limit: Values = ...,
+        self, *, port: PortSpec = ..., limit: Values = ...
     ) -> SkewConstraint: ...
 
 @final
-class Arrival(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        port: str,
-        earliest_rise: Values,
-        latest_rise: Values,
-        earliest_fall: Values,
-        latest_fall: Values,
-        reference: PortSpec | None = None,
-    ) -> Arrival: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def earliest_rise(self) -> Values: ...
-    @property
-    def latest_rise(self) -> Values: ...
-    @property
-    def earliest_fall(self) -> Values: ...
-    @property
-    def latest_fall(self) -> Values: ...
-    @property
-    def reference(self) -> PortSpec | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        port: str = ...,
-        earliest_rise: Values = ...,
-        latest_rise: Values = ...,
-        earliest_fall: Values = ...,
-        latest_fall: Values = ...,
-        reference: PortSpec | None = ...,
-    ) -> Arrival: ...
+class Arrival(_EdgeEnv): ...
 
 @final
-class Departure(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        port: str,
-        earliest_rise: Values,
-        latest_rise: Values,
-        earliest_fall: Values,
-        latest_fall: Values,
-        reference: PortSpec | None = None,
-    ) -> Departure: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def earliest_rise(self) -> Values: ...
-    @property
-    def latest_rise(self) -> Values: ...
-    @property
-    def earliest_fall(self) -> Values: ...
-    @property
-    def latest_fall(self) -> Values: ...
-    @property
-    def reference(self) -> PortSpec | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
-    def replace(
-        self,
-        *,
-        port: str = ...,
-        earliest_rise: Values = ...,
-        latest_rise: Values = ...,
-        earliest_fall: Values = ...,
-        latest_fall: Values = ...,
-        reference: PortSpec | None = ...,
-    ) -> Departure: ...
+class Departure(_EdgeEnv): ...
 
 @final
-class Slack(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Slack(_PortEntry):
     def __new__(
         cls,
         *,
@@ -1307,22 +900,12 @@ class Slack(_Frozen):
         fall_hold: Values,
         period: Number | None = None,
     ) -> Slack: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def rise_setup(self) -> Values: ...
-    @property
-    def fall_setup(self) -> Values: ...
-    @property
-    def rise_hold(self) -> Values: ...
-    @property
-    def fall_hold(self) -> Values: ...
-    @property
-    def period(self) -> Decimal | None: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    port: Final[str]
+    rise_setup: Final[Values]
+    fall_setup: Final[Values]
+    rise_hold: Final[Values]
+    fall_hold: Final[Values]
+    period: Final[Decimal | None]
     def replace(
         self,
         *,
@@ -1337,43 +920,21 @@ class Slack(_Frozen):
 @final
 class WaveformEdge(_Frozen):
     __match_args__: Final = ("edge", "offsets")
-    def __new__(
-        cls,
-        edge: EdgeType,
-        offsets: Sequence[Number],
-    ) -> WaveformEdge: ...
-    @property
-    def edge(self) -> EdgeType: ...
-    @property
-    def offsets(self) -> tuple[Decimal, ...]: ...
+    def __new__(cls, edge: EdgeType, offsets: Sequence[Number]) -> WaveformEdge: ...
+    edge: Final[EdgeType]
+    offsets: Final[tuple[Decimal, ...]]
     def replace(
-        self,
-        *,
-        edge: EdgeType = ...,
-        offsets: Sequence[Number] = ...,
+        self, *, edge: EdgeType = ..., offsets: Sequence[Number] = ...
     ) -> WaveformEdge: ...
 
 @final
-class Waveform(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
+class Waveform(_PortEntry):
     def __new__(
-        cls,
-        *,
-        port: str,
-        period: Number,
-        edges: Sequence[WaveformEdge],
+        cls, *, port: str, period: Number, edges: Sequence[WaveformEdge]
     ) -> Waveform: ...
-    @property
-    def port(self) -> str: ...
-    @property
-    def period(self) -> Decimal: ...
-    @property
-    def edges(self) -> tuple[WaveformEdge, ...]: ...
-    @property
-    def pins(self) -> tuple[PortSpec, ...]: ...
-    @property
-    def key(self) -> ArcKey: ...
+    port: Final[str]
+    period: Final[Decimal]
+    edges: Final[tuple[WaveformEdge, ...]]
     def replace(
         self,
         *,
@@ -1383,30 +944,13 @@ class Waveform(_Frozen):
     ) -> Waveform: ...
 
 @final
-class Label(_Frozen):
-    __match_args__: Final = ()
-    type: ClassVar[EntryType]
-    def __new__(
-        cls,
-        *,
-        name: str,
-        mode: DelayMode,
-        delay: DelayValues,
-    ) -> Label: ...
-    @property
-    def name(self) -> str: ...
-    @property
-    def mode(self) -> DelayMode: ...
-    @property
-    def delay(self) -> DelayValues: ...
-    @property
-    def key(self) -> ArcKey: ...
+class Label(_EntryBase):
+    def __new__(cls, *, name: str, mode: DelayMode, delay: DelayValues) -> Label: ...
+    name: Final[str]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
     def replace(
-        self,
-        *,
-        name: str = ...,
-        mode: DelayMode = ...,
-        delay: DelayValues = ...,
+        self, *, name: str = ..., mode: DelayMode = ..., delay: DelayValues = ...
     ) -> Label: ...
 
 @final
@@ -1438,32 +982,19 @@ class SDFHeader(_Frozen):
         temperature: str | None = None,
         timescale: Timescale | None = None,
     ) -> SDFHeader: ...
-    @property
-    def sdfversion(self) -> str | None: ...
-    @property
-    def design(self) -> str | None: ...
-    @property
-    def vendor(self) -> str | None: ...
-    @property
-    def program(self) -> str | None: ...
-    @property
-    def version(self) -> str | None: ...
-    @property
-    def divider(self) -> Divider | None: ...
-    @property
-    def date(self) -> str | None: ...
-    @property
-    def voltage(self) -> str | None: ...
-    @property
-    def process(self) -> str | None: ...
-    @property
-    def temperature(self) -> str | None: ...
-    @property
-    def timescale(self) -> Timescale | None: ...
-    @property
-    def effective_timescale(self) -> Timescale: ...
-    @property
-    def effective_divider(self) -> Divider: ...
+    sdfversion: Final[str | None]
+    design: Final[str | None]
+    vendor: Final[str | None]
+    program: Final[str | None]
+    version: Final[str | None]
+    divider: Final[Divider | None]
+    date: Final[str | None]
+    voltage: Final[str | None]
+    process: Final[str | None]
+    temperature: Final[str | None]
+    timescale: Final[Timescale | None]
+    effective_timescale: Final[Timescale]
+    effective_divider: Final[Divider]
     def merged(self, later: SDFHeader) -> SDFHeader: ...
     def to_dict(self) -> dict[HeaderField, str]: ...
     @classmethod
