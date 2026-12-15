@@ -6,6 +6,7 @@ use sdf::SearchError;
 #[case::none("a>b=1 b>c=1", &[])]
 #[case::cycle("a>b=1 b>c=1 c>b=1", &["b c"])]
 #[case::arc_to_itself("a>b=1 b>b=1", &["b"])]
+#[case::in_pin_order("a>a=1 a>b=1 b>b=1", &["a", "b"])]
 fn loops_are_the_cyclic_components(#[case] arcs: &str, #[case] expected: &[&str]) {
     let graph = graph(arcs);
     let found: Vec<String> = graph

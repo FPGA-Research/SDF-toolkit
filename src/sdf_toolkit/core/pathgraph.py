@@ -723,7 +723,8 @@ class TimingGraph:
     def loops(self) -> tuple[frozenset[str], ...]:
         """Return the pins of each strongly connected component with a cycle.
 
-        A longest-path search raises TimingLoopError while its cone meets one.
+        The components follow the order the graph holds its pins.  A
+        longest-path search raises TimingLoopError while its cone meets one.
         """
         return self._native.loops()
 
