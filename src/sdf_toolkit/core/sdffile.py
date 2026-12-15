@@ -6,7 +6,7 @@
 dispatch over every member of {data}`Entry`, LABEL included.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from sdf_toolkit._native import Label as Label
@@ -194,8 +194,19 @@ def _plain_fields(items: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     return {name: _plain(value) for name, value in items}
 
 
+def _optional[T, R](fn: Callable[[T], R]) -> Callable[[T | None], R | None]:
+    return lambda value: None if value is None else fn(value)
+
+
 def _values(data: Mapping[str, Number | None]) -> Values:
     return Values(min=data["min"], typ=data["typ"], max=data["max"])
+
+
+def _pulse_limits(data: Mapping[str, Any]) -> PulseLimits:
+    return PulseLimits(
+        reject=_values(data["reject"]),
+        error=_optional(_values)(data["error"]),
+    )
 
 
 def _delay(data: Mapping[str, Any]) -> DelayValues:
@@ -204,52 +215,30 @@ def _delay(data: Mapping[str, Any]) -> DelayValues:
         rvalues=tuple(_values(v) for v in data["rvalues"]),
         limits=None
         if limits is None
-        else tuple(
-            None
-            if lim is None
-            else PulseLimits(
-                reject=_values(lim["reject"]),
-                error=None if lim["error"] is None else _values(lim["error"]),
-            )
-            for lim in limits
-        ),
+        else tuple(_optional(_pulse_limits)(lim) for lim in limits),
     )
 
 
 def _port(data: Mapping[str, Any]) -> PortSpec:
-    edge = data["edge"]
-    return PortSpec(port=data["port"], edge=None if edge is None else EdgeType(edge))
+    return PortSpec(port=data["port"], edge=_optional(EdgeType)(data["edge"]))
 
 
-def _cond(data: Mapping[str, Any] | None) -> Cond | None:
-    return None if data is None else Cond(equation=data["equation"], name=data["name"])
+def _cond(data: Mapping[str, Any]) -> Cond:
+    return Cond(equation=data["equation"], name=data["name"])
 
 
 def _timing_port(data: Mapping[str, Any]) -> TimingPortSpec:
-    edge = data["edge"]
     return TimingPortSpec(
         port=data["port"],
-        edge=None if edge is None else EdgeType(edge),
-        cond=_cond(data["cond"]),
+        edge=_optional(EdgeType)(data["edge"]),
+        cond=_optional(_cond)(data["cond"]),
     )
 
 
 def _delay_cond(data: Mapping[str, Any] | None) -> Cond | CondElse | None:
     if data is None:
         return None
-    if not data:
-        return CondElse()
-    return _cond(data)
-
-
-def _optional_values(data: Mapping[str, Number | None] | None) -> Values | None:
-    return None if data is None else _values(data)
-
-
-def _constraint_paths(
-    data: Iterable[Mapping[str, str]],
-) -> tuple[ConstraintPath, ...]:
-    return tuple(ConstraintPath(start=p["start"], end=p["end"]) for p in data)
+    return _cond(data) if data else CondElse()
 
 
 def _pulse_path(data: list[str] | None) -> tuple[str, str] | None:
@@ -257,6 +246,123 @@ def _pulse_path(data: list[str] | None) -> tuple[str, str] | None:
         return None
     source, sink = data
     return (source, sink)
+
+
+type _Converter = Callable[[Any], Any]
+
+_OPT_VALUES = _optional(_values)
+_OPT_COND = _optional(_cond)
+_OPT_PORT = _optional(_port)
+
+_CONVERTERS: dict[str, _Converter] = {
+    "mode": DelayMode,
+    "delay": _delay,
+    "cond": _delay_cond,
+    "scond": _OPT_COND,
+    "ccond": _OPT_COND,
+    "error": _OPT_VALUES,
+    "path": _pulse_path,
+    "ports": tuple,
+    "exception": tuple,
+    "paths": lambda ps: tuple(
+        ConstraintPath(start=p["start"], end=p["end"]) for p in ps
+    ),
+    "retain": lambda rs: tuple(Retain(delay=_delay(r["delay"])) for r in rs),
+    "edges": lambda es: tuple(
+        WaveformEdge(edge=EdgeType(e["edge"]), offsets=tuple(e["offsets"])) for e in es
+    ),
+    **dict.fromkeys(("input", "output", "source", "load"), _port),
+    **dict.fromkeys(
+        ("data", "reference", "stamp", "check", "first", "second", "control"),
+        _timing_port,
+    ),
+    **dict.fromkeys(
+        (
+            "limit",
+            "setup",
+            "hold",
+            "recovery",
+            "removal",
+            "first_limit",
+            "second_limit",
+            "rise",
+            "fall",
+            "earliest_rise",
+            "latest_rise",
+            "earliest_fall",
+            "latest_fall",
+            "rise_setup",
+            "fall_setup",
+            "rise_hold",
+            "fall_hold",
+            "reject",
+        ),
+        _values,
+    ),
+}
+
+_DELAY = ("mode", "delay", "cond")
+_PULSE = ("path", "reject", "error")
+_LIMIT = ("data", "reference", "limit")
+_ONE_PORT = ("port", "limit")
+_PATH_SET = ("paths", "rise", "fall")
+_EDGE_ENV = (
+    "reference",
+    "port",
+    "earliest_rise",
+    "latest_rise",
+    "earliest_fall",
+    "latest_fall",
+)
+
+type _Schema = tuple[Callable[..., Entry], tuple[str, ...], dict[str, _Converter]]
+
+_ENTRY_SCHEMAS: dict[EntryType, _Schema] = {
+    EntryType.IOPATH: (Iopath, (*_DELAY, "input", "output", "retain"), {}),
+    EntryType.PORT: (Port, (*_DELAY, "port"), {"port": _port}),
+    EntryType.INTERCONNECT: (Interconnect, (*_DELAY, "source", "load"), {}),
+    EntryType.DEVICE: (Device, (*_DELAY, "output"), {"output": _OPT_PORT}),
+    EntryType.NETDELAY: (NetDelay, (*_DELAY, "net"), {}),
+    EntryType.PATHPULSE: (PathPulse, _PULSE, {}),
+    EntryType.PATHPULSEPERCENT: (PathPulsePercent, _PULSE, {}),
+    EntryType.SETUP: (Setup, _LIMIT, {}),
+    EntryType.HOLD: (Hold, _LIMIT, {}),
+    EntryType.RECOVERY: (Recovery, _LIMIT, {}),
+    EntryType.REMOVAL: (Removal, _LIMIT, {}),
+    EntryType.SETUPHOLD: (
+        SetupHold,
+        ("data", "reference", "setup", "hold", "scond", "ccond"),
+        {},
+    ),
+    EntryType.RECREM: (
+        Recrem,
+        ("data", "reference", "recovery", "removal", "scond", "ccond"),
+        {},
+    ),
+    EntryType.SKEW: (Skew, ("stamp", "check", "limit"), {}),
+    EntryType.BIDIRECTSKEW: (
+        BidirectSkew,
+        ("first", "second", "first_limit", "second_limit"),
+        {},
+    ),
+    EntryType.NOCHANGE: (NoChange, ("control", "data", "setup", "hold"), {}),
+    EntryType.WIDTH: (Width, _ONE_PORT, {"port": _timing_port}),
+    EntryType.PERIOD: (Period, _ONE_PORT, {"port": _timing_port}),
+    EntryType.PATHCONSTRAINT: (PathConstraint, ("name", "ports", "rise", "fall"), {}),
+    EntryType.SUM: (SumConstraint, _PATH_SET, {"fall": _OPT_VALUES}),
+    EntryType.DIFF: (DiffConstraint, _PATH_SET, {"fall": _OPT_VALUES}),
+    EntryType.PERIODCONSTRAINT: (PeriodConstraint, ("port", "limit", "exception"), {}),
+    EntryType.SKEWCONSTRAINT: (SkewConstraint, ("port", "limit"), {"port": _port}),
+    EntryType.ARRIVAL: (Arrival, _EDGE_ENV, {"reference": _OPT_PORT}),
+    EntryType.DEPARTURE: (Departure, _EDGE_ENV, {"reference": _OPT_PORT}),
+    EntryType.SLACK: (
+        Slack,
+        ("port", "rise_setup", "fall_setup", "rise_hold", "fall_hold", "period"),
+        {},
+    ),
+    EntryType.LABEL: (Label, ("name", "mode", "delay"), {}),
+    EntryType.WAVEFORM: (Waveform, ("port", "period", "edges"), {}),
+}
 
 
 def entry_from_dict(data: Mapping[str, Any]) -> Entry:
@@ -269,174 +375,10 @@ def entry_from_dict(data: Mapping[str, Any]) -> Entry:
     KeyError
         If a field the entry type needs is missing.
     """
-    entry_type = EntryType(data["type"])
-    match entry_type:
-        case EntryType.IOPATH:
-            return Iopath(
-                input=_port(data["input"]),
-                output=_port(data["output"]),
-                retain=tuple(Retain(delay=_delay(r["delay"])) for r in data["retain"]),
-                mode=DelayMode(data["mode"]),
-                delay=_delay(data["delay"]),
-                cond=_delay_cond(data["cond"]),
-            )
-        case EntryType.PORT:
-            return Port(
-                port=_port(data["port"]),
-                mode=DelayMode(data["mode"]),
-                delay=_delay(data["delay"]),
-                cond=_delay_cond(data["cond"]),
-            )
-        case EntryType.INTERCONNECT:
-            return Interconnect(
-                source=_port(data["source"]),
-                load=_port(data["load"]),
-                mode=DelayMode(data["mode"]),
-                delay=_delay(data["delay"]),
-                cond=_delay_cond(data["cond"]),
-            )
-        case EntryType.DEVICE:
-            output = data["output"]
-            return Device(
-                output=None if output is None else _port(output),
-                mode=DelayMode(data["mode"]),
-                delay=_delay(data["delay"]),
-                cond=_delay_cond(data["cond"]),
-            )
-        case EntryType.NETDELAY:
-            return NetDelay(
-                net=data["net"],
-                mode=DelayMode(data["mode"]),
-                delay=_delay(data["delay"]),
-                cond=_delay_cond(data["cond"]),
-            )
-        case EntryType.PATHPULSE | EntryType.PATHPULSEPERCENT:
-            pulse_cls = (
-                PathPulse if entry_type is EntryType.PATHPULSE else PathPulsePercent
-            )
-            return pulse_cls(
-                path=_pulse_path(data["path"]),
-                reject=_values(data["reject"]),
-                error=_optional_values(data["error"]),
-            )
-        case EntryType.SETUP | EntryType.HOLD | EntryType.RECOVERY | EntryType.REMOVAL:
-            check_cls = _LIMIT_CHECKS[entry_type]
-            return check_cls(
-                data=_timing_port(data["data"]),
-                reference=_timing_port(data["reference"]),
-                limit=_values(data["limit"]),
-            )
-        case EntryType.SETUPHOLD:
-            return SetupHold(
-                data=_timing_port(data["data"]),
-                reference=_timing_port(data["reference"]),
-                setup=_values(data["setup"]),
-                hold=_values(data["hold"]),
-                scond=_cond(data["scond"]),
-                ccond=_cond(data["ccond"]),
-            )
-        case EntryType.RECREM:
-            return Recrem(
-                data=_timing_port(data["data"]),
-                reference=_timing_port(data["reference"]),
-                recovery=_values(data["recovery"]),
-                removal=_values(data["removal"]),
-                scond=_cond(data["scond"]),
-                ccond=_cond(data["ccond"]),
-            )
-        case EntryType.SKEW:
-            return Skew(
-                stamp=_timing_port(data["stamp"]),
-                check=_timing_port(data["check"]),
-                limit=_values(data["limit"]),
-            )
-        case EntryType.BIDIRECTSKEW:
-            return BidirectSkew(
-                first=_timing_port(data["first"]),
-                second=_timing_port(data["second"]),
-                first_limit=_values(data["first_limit"]),
-                second_limit=_values(data["second_limit"]),
-            )
-        case EntryType.NOCHANGE:
-            return NoChange(
-                control=_timing_port(data["control"]),
-                data=_timing_port(data["data"]),
-                setup=_values(data["setup"]),
-                hold=_values(data["hold"]),
-            )
-        case EntryType.WIDTH:
-            return Width(port=_timing_port(data["port"]), limit=_values(data["limit"]))
-        case EntryType.PERIOD:
-            return Period(port=_timing_port(data["port"]), limit=_values(data["limit"]))
-        case EntryType.PATHCONSTRAINT:
-            return PathConstraint(
-                name=data["name"],
-                ports=tuple(data["ports"]),
-                rise=_values(data["rise"]),
-                fall=_values(data["fall"]),
-            )
-        case EntryType.SUM:
-            return SumConstraint(
-                paths=_constraint_paths(data["paths"]),
-                rise=_values(data["rise"]),
-                fall=_optional_values(data["fall"]),
-            )
-        case EntryType.DIFF:
-            return DiffConstraint(
-                paths=_constraint_paths(data["paths"]),
-                rise=_values(data["rise"]),
-                fall=_optional_values(data["fall"]),
-            )
-        case EntryType.PERIODCONSTRAINT:
-            return PeriodConstraint(
-                port=data["port"],
-                limit=_values(data["limit"]),
-                exception=tuple(data["exception"]),
-            )
-        case EntryType.SKEWCONSTRAINT:
-            return SkewConstraint(
-                port=_port(data["port"]), limit=_values(data["limit"])
-            )
-        case EntryType.ARRIVAL | EntryType.DEPARTURE:
-            env_cls = Arrival if entry_type is EntryType.ARRIVAL else Departure
-            reference = data["reference"]
-            return env_cls(
-                reference=None if reference is None else _port(reference),
-                port=data["port"],
-                earliest_rise=_values(data["earliest_rise"]),
-                latest_rise=_values(data["latest_rise"]),
-                earliest_fall=_values(data["earliest_fall"]),
-                latest_fall=_values(data["latest_fall"]),
-            )
-        case EntryType.SLACK:
-            return Slack(
-                port=data["port"],
-                rise_setup=_values(data["rise_setup"]),
-                fall_setup=_values(data["fall_setup"]),
-                rise_hold=_values(data["rise_hold"]),
-                fall_hold=_values(data["fall_hold"]),
-                period=data["period"],
-            )
-        case EntryType.LABEL:
-            return Label(
-                name=data["name"],
-                mode=DelayMode(data["mode"]),
-                delay=_delay(data["delay"]),
-            )
-        case EntryType.WAVEFORM:
-            return Waveform(
-                port=data["port"],
-                period=data["period"],
-                edges=tuple(
-                    WaveformEdge(edge=EdgeType(e["edge"]), offsets=tuple(e["offsets"]))
-                    for e in data["edges"]
-                ),
-            )
-
-
-_LIMIT_CHECKS: dict[EntryType, type[Setup | Hold | Recovery | Removal]] = {
-    EntryType.SETUP: Setup,
-    EntryType.HOLD: Hold,
-    EntryType.RECOVERY: Recovery,
-    EntryType.REMOVAL: Removal,
-}
+    cls, names, overrides = _ENTRY_SCHEMAS[EntryType(data["type"])]
+    return cls(
+        **{
+            k: fn(data[k]) if (fn := overrides.get(k, _CONVERTERS.get(k))) else data[k]
+            for k in names
+        }
+    )
