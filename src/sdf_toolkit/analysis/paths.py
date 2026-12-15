@@ -15,6 +15,8 @@ the longest simple path of a graph with a cycle is NP-hard and these functions
 do not approximate it.  With the default ``traverse_registers``, a register
 whose output feeds back to its own data input closes such a loop.  A search
 through a loop needs a source and sink whose cone avoids it.
+Of two paths with equal delay, the one whose arc into a pin comes first in the
+graph is kept.
 
 {func}`latest_arrivals` and {func}`earliest_arrivals` run the same passes from
 many seed pins at once, each starting at its own time, and keep every pin

@@ -14,6 +14,7 @@ fn extreme(arcs: &str, sink: &str, extreme: Extreme) -> Result<Option<(String, S
 #[case::latest("a>b=1 b>d=5 a>c=2 c>d=1", Extreme::Latest, "6", "a>b b>d")]
 #[case::earliest("a>b=1 b>d=5 a>c=2 c>d=1", Extreme::Earliest, "3", "a>c c>d")]
 #[case::a_tie_keeps_the_first("a>b=1 a>c=1 b>d=1 c>d=1", Extreme::Latest, "2", "a>b b>d")]
+#[case::a_tie_keeps_the_first_arc_into_the_pin("a>b=1 a>c=1 c>d=1 b>d=1", Extreme::Latest, "2", "a>c c>d")]
 fn extreme_path_sums_its_arcs(#[case] arcs: &str, #[case] side: Extreme, #[case] delay: &str, #[case] path: &str) {
     assert_eq!(extreme(arcs, "d", side), Ok(Some((delay.to_owned(), path.to_owned()))));
 }
