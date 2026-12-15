@@ -1,7 +1,5 @@
-mod lexer;
 mod lower;
 mod report;
-mod terminal;
 
 lalrpop_util::lalrpop_mod!(
     #[allow(unused_imports)]
@@ -11,8 +9,8 @@ lalrpop_util::lalrpop_mod!(
 
 use crate::error::ModelError;
 use crate::file::SdfFile;
-use lexer::{Lexer, Overrides};
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 /// An SDF standard a parse can hold a file to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -132,25 +130,11 @@ pub enum ParseError {
     Value(String),
 }
 
+static PARSER: LazyLock<grammar::SdfFileParser> = LazyLock::new(grammar::SdfFileParser::new);
+
 /// Parse a whole SDF file.
 pub fn parse_sdf(text: &str, options: &ParseOptions) -> Result<SdfFile, ParseError> {
-    let parser = grammar::SdfFileParser::new();
-    let mut overrides = Overrides::default();
-    loop {
-        let mut lexer = Lexer::new(text, options, &overrides);
-        let error = match parser.parse(options, &mut lexer) {
-            Ok(file) => return Ok(file),
-            Err(error) => error,
-        };
-        let state = report::LexerState {
-            last_start: lexer.last_start,
-            last_context: lexer.last_context,
-        };
-        match report::diagnose(text, &overrides, &state, error) {
-            report::Diagnosis::Relex(scanned) => {
-                assert!(overrides.insert(scanned), "a relex repeats at byte {}", scanned.start);
-            }
-            report::Diagnosis::Fail(error) => return Err(error),
-        }
-    }
+    PARSER
+        .parse(options, text)
+        .map_err(|error| report::diagnose(text, error))
 }

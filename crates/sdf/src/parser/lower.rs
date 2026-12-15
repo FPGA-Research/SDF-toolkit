@@ -30,7 +30,6 @@ pub(crate) enum Failure {
     },
     Model(ModelError),
     Value(String),
-    Unclosed,
 }
 
 impl From<ModelError> for Failure {
@@ -89,15 +88,17 @@ pub(crate) fn assemble(items: Vec<Item>) -> SdfFile {
     SdfFile { header, cells }
 }
 
-pub(crate) fn include<T>(at: usize, path: &str) -> Result<T, Failure> {
-    Err(Failure::Include {
-        at,
-        path: path.to_owned(),
-    })
+pub(crate) fn include<T>(at: usize, path: String) -> Result<T, Failure> {
+    Err(Failure::Include { at, path })
 }
 
-pub(crate) fn unquote(qstring: &str) -> String {
-    qstring[1..qstring.len() - 1].to_owned()
+pub(crate) fn qstring(options: &ParseOptions, at: usize, quoted: &str) -> Result<String, Failure> {
+    let text = &quoted[1..quoted.len() - 1];
+    if text.contains('"') {
+        let construct = "an escaped double quote \\\" in a QSTRING";
+        require(options, at, construct, SdfStandard::Ieee1497)?;
+    }
+    Ok(text.to_owned())
 }
 
 pub(crate) fn number(text: &str) -> Number {
@@ -115,8 +116,7 @@ pub(crate) fn triple_text(values: &Values) -> String {
         .join(":")
 }
 
-pub(crate) fn sdf_version(options: &ParseOptions, at: usize, qstring: &str) -> Result<Header, Failure> {
-    let version = unquote(qstring);
+pub(crate) fn sdf_version(options: &ParseOptions, at: usize, version: String) -> Result<Header, Failure> {
     if let (Some(asked), Some(declared)) = (options.standard, SdfStandard::declared_by(&version))
         && asked != declared
     {
@@ -147,6 +147,12 @@ pub(crate) fn timescale(options: &ParseOptions, number: &str, at: usize, unit: &
         timescale: Some(timescale),
         ..Header::default()
     })
+}
+
+pub(crate) fn joined_timescale(options: &ParseOptions, at: usize, text: &str) -> Result<Header, Failure> {
+    let unit = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let digits = text.len() - unit.len();
+    timescale(options, &text[..digits], at + digits, unit)
 }
 
 pub(crate) fn delay_values(delvals: Vec<Delval>) -> Result<DelayValues, Failure> {
@@ -301,13 +307,13 @@ fn require_one_iopath(options: &ParseOptions, at: usize, keyword: &str, items: &
 pub(crate) fn cond_delay(
     options: &ParseOptions,
     at: usize,
-    name: Option<&str>,
+    name: Option<String>,
     equation: Equation,
     items: Vec<Pending>,
 ) -> Result<Vec<Pending>, Failure> {
     let cond = Cond {
         equation: equation.unwrapped(),
-        name: name.map(unquote),
+        name,
     };
     require_one_iopath(options, at, "COND", &items)?;
     Ok(with_cond(items, &DelayCond::Cond(cond)))
@@ -374,10 +380,10 @@ impl Equation {
     }
 }
 
-pub(crate) fn cond(name: Option<&str>, equation: Equation) -> Cond {
+pub(crate) fn cond(name: Option<String>, equation: Equation) -> Cond {
     Cond {
         equation: equation.text(),
-        name: name.map(unquote),
+        name,
     }
 }
 

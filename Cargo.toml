@@ -13,8 +13,8 @@ indexmap = "2.15"
 petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
-lalrpop = { version = "0.23.2", default-features = false }
-lalrpop-util = { version = "0.23.2", default-features = false }
+lalrpop = { version = "0.23.2", default-features = false, features = ["lexer", "unicode"] }
+lalrpop-util = "0.23.2"
 rstest = "0.29"
 pyo3 = { version = "0.30", features = ["abi3-py312"] }
 sdf = { path = "crates/sdf" }

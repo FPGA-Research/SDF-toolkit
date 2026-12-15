@@ -24,6 +24,9 @@ fn emitted(text: &str) -> String {
 #[case("", 1, 1, &["LPAR"])]
 #[case("(DELAYFILE\n  (DESIGN 3)", 2, 11, &["QSTRING", "RPAR"])]
 #[case("(DELAYFILE (DESIGN)", 1, 19, &["LPAR", "RPAR"])]
+#[case("(DELAYFILE) (", 1, 13, &["<END-OF-FILE>"])]
+#[case("(DELAYFILE (CELL (CELLTYPE \"T\") (INSTANCEu1)))", 1, 34, &["INSTANCE"])]
+#[case("(DELAYFILE (CELL (CELLTYPE \"T\") (INSTANCE u1/)))", 1, 45, &["RPAR"])]
 fn syntax_error_names_position_and_expected_terminals(
     #[case] text: &str,
     #[case] line: usize,
@@ -42,7 +45,7 @@ fn syntax_error_message_shows_the_line_and_a_caret() {
     let error = parse_sdf("(DELAYFILE\n  (DESIGN 3)", &IEEE).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "SDF parsing failed at 2:11 - found EQNUMBER '3', expected one of ['QSTRING', 'RPAR']\n  (DESIGN 3)\n          ^\n"
+        "SDF parsing failed at 2:11 - found '3', expected one of ['QSTRING', 'RPAR']\n  (DESIGN 3)\n          ^\n"
     );
 }
 
@@ -95,6 +98,13 @@ fn negative_zero_keeps_its_sign() {
 )]
 #[case(cell("(TIMINGENV (SUM (a b) (c d) (1)))"), "(SUM (a b) (c d) (1.0:1.0:1.0))")]
 #[case(cell("(LABEL (ABSOLUTE (COND (1)) (SCOND (2))))"), "(SCOND (2.0:2.0:2.0))")]
+#[case(
+    cell("(DELAY (ABSOLUTE (IOPATH/* c */a/* c */b (1/* c */))))"),
+    "(IOPATH a b (1.0:1.0:1.0))"
+)]
+#[case(cell("(DELAY (ABSOLUTE (COND a +1'b1 (IOPATH a b (1)))))"), "(COND (a + 1'b1)")]
+#[case(cell("(DELAY (ABSOLUTE (COND a/ b (IOPATH a b (1)))))"), "(COND (a / b)")]
+#[case(cell("(DELAY (ABSOLUTE (COND 1a (IOPATH a b (1)))))"), "(COND (1a)")]
 fn construct_parses_and_emits(#[case] text: String, #[case] line: &str) {
     let out = emitted(&text);
     assert!(

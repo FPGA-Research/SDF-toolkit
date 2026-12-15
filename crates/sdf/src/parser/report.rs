@@ -1,129 +1,87 @@
-use super::lexer::{Overrides, Tok};
 use super::lower::Failure;
-use super::terminal::{self, Scanned, TermSet, Terminal};
 use super::{ParseError, PositionedError, SyntaxError};
 use crate::repr::python_repr;
+use lalrpop_util::lexer::Token;
+use std::collections::BTreeSet;
 
-type LalrpopError<'a> = lalrpop_util::ParseError<usize, Tok<'a>, Failure>;
-
-pub(crate) enum Diagnosis {
-    Relex(Scanned),
-    Fail(ParseError),
-}
-
-enum Found {
-    Token(Scanned),
-    Char(char),
-    End,
-}
+type LalrpopError<'a> = lalrpop_util::ParseError<usize, Token<'a>, Failure>;
 
 const CONTEXT_SPAN: usize = 40;
 const TAB_SIZE: usize = 8;
 
-pub(crate) struct LexerState {
-    pub last_start: Option<usize>,
-    pub last_context: Option<TermSet>,
-}
-
-pub(crate) fn diagnose(text: &str, overrides: &Overrides, lexer: &LexerState, error: LalrpopError<'_>) -> Diagnosis {
-    let end_of_input =
-        |expected: TermSet| Diagnosis::Fail(syntax(text, lexer.last_start.unwrap_or(0), &Found::End, expected));
+pub(crate) fn diagnose(text: &str, error: LalrpopError<'_>) -> ParseError {
     match error {
-        LalrpopError::User {
-            error: Failure::Unclosed,
-        } => end_of_input(TermSet::of(&[Terminal::Lpar, Terminal::Rpar])),
-        LalrpopError::User { error } => Diagnosis::Fail(failure(text, error)),
-        LalrpopError::UnrecognizedToken {
-            token: (_, Tok::End, _),
-            expected,
-        } => end_of_input(expected_terminals(&expected)),
-        LalrpopError::UnrecognizedToken {
-            token: (start, _, end),
-            expected,
-        } => {
-            let parser_expected = expected_terminals(&expected);
-            at_token(
-                text,
-                overrides,
-                (start, end),
-                lexer.last_context.unwrap_or(parser_expected),
-                parser_expected,
-            )
+        LalrpopError::User { error } => failure(text, error),
+        LalrpopError::UnrecognizedEof { location, expected } => {
+            let last = text.floor_char_boundary(location.saturating_sub(1));
+            syntax(text, last, "end of input", terminal_names(&expected))
         }
-        other => unreachable!("the SDF lexer ends every input with END, so lalrpop cannot report {other:?}"),
-    }
-}
-
-fn at_token(
-    text: &str,
-    overrides: &Overrides,
-    (start, end): (usize, usize),
-    lexed_in: TermSet,
-    parser_expected: TermSet,
-) -> Diagnosis {
-    match terminal::scan(text, start, lexed_in) {
-        Some(scanned) if scanned.len == end - start || overrides.contains(scanned.start) => {
-            Diagnosis::Fail(syntax(text, start, &Found::Token(scanned), parser_expected))
-        }
-        Some(scanned) => Diagnosis::Relex(scanned),
-        None => {
-            let found = terminal::scan(text, start, TermSet::all()).map_or_else(
-                || Found::Char(text[start..].chars().next().expect("a token starts before the end")),
-                Found::Token,
-            );
-            Diagnosis::Fail(syntax(text, start, &found, lexed_in))
+        LalrpopError::UnrecognizedToken {
+            token: (start, Token(_, found), _),
+            expected,
+        } => syntax(text, start, &python_repr(found), terminal_names(&expected)),
+        LalrpopError::ExtraToken {
+            token: (start, Token(_, found), _),
+        } => syntax(text, start, &python_repr(found), terminal_names(&[])),
+        LalrpopError::InvalidToken { location } => {
+            unreachable!("the SDF lexer has a token for every character, also the one at byte {location}")
         }
     }
 }
 
-fn expected_terminals(expected: &[String]) -> TermSet {
-    let names: Vec<&str> = expected.iter().map(|name| name.trim_matches('"')).collect();
-    let has = |name: &str| names.contains(&name);
-    let identifier = has("Word");
-    let mut set = TermSet::EMPTY;
-    for name in &names {
-        set = match *name {
-            "Word" => set.with(Terminal::String),
-            "Num" => set.with(Terminal::Float),
-            "OP_SLASH" => set.with(Terminal::Slash),
-            "END" => set,
-            "UNum" | "NumWord" | "EdgeNum" | "EdgeNumWord" | "EdgeWord" => set,
-            "DOT" | "SLASH" if identifier => set,
-            other => match Terminal::from_name(other) {
-                Some(keyword) if identifier && keyword.is_keyword() => set,
-                Some(terminal) => set.with(terminal),
-                None => unreachable!("grammar terminal {other} is not in the terminal table"),
-            },
-        };
+/// The public names of the tokens the grammar takes, those any identifier covers left out.
+fn terminal_names(expected: &[String]) -> BTreeSet<String> {
+    if expected.is_empty() {
+        return BTreeSet::from(["<END-OF-FILE>".to_owned()]);
     }
-    if identifier && !has("UNum") {
-        set = set.with(Terminal::Float);
+    let texts: Vec<&str> = expected.iter().map(|name| name.trim_matches('"')).collect();
+    let identifier = texts.contains(&"Word");
+    let names = texts.into_iter().filter_map(|text| match text {
+        "Word" => Some("STRING".to_owned()),
+        "SignedNum" => Some("FLOAT".to_owned()),
+        "UNum" | "ExpNum" | "EdgeNum" | "NumWord" | "EdgeNumWord" | "SignedScalar" => None,
+        "EdgeWord" if !identifier => Some("EDGE_TRANSITION".to_owned()),
+        "QSTRING" | "SCALARCONSTANT" => Some(text.to_owned()),
+        word if word.starts_with(|c: char| c.is_ascii_alphabetic()) => (!identifier).then(|| word.to_uppercase()),
+        "." | "/" if identifier => None,
+        symbol => Some(symbol_name(symbol).to_owned()),
+    });
+    names.collect()
+}
+
+fn symbol_name(symbol: &str) -> &'static str {
+    match symbol {
+        "(" => "LPAR",
+        ")" => "RPAR",
+        ":" => "COLON",
+        "*" => "ASTERISK",
+        "." => "DOT",
+        "/" => "SLASH",
+        "+" => "PLUS",
+        "-" => "MINUS",
+        "%" => "MODULO",
+        "!" => "LOGIC_NOT",
+        "~" => "BIT_NOT",
+        "&&" => "LOGIC_AND",
+        "&" => "BIT_AND",
+        "~&" => "NAND",
+        "||" => "LOGIC_OR",
+        "|" => "BIT_OR",
+        "~|" => "NOR",
+        "^" => "XOR",
+        "~^" => "XNOR",
+        "==" => "EQUAL",
+        "!=" => "NEQUAL",
+        "===" => "CASEEQUAL",
+        "!==" => "CASENEQUAL",
+        "<<" => "LEFTSHIFT",
+        ">>" => "RIGHTSHIFT",
+        ">" => "GT",
+        ">=" => "GTE",
+        "<" => "LT",
+        "<=" => "LTE",
+        _ => unreachable!("grammar symbol {symbol} has no name"),
     }
-    if has("EdgeWord") && !identifier {
-        set = set.with(Terminal::EdgeTransition);
-    }
-    if set.contains(Terminal::Eqnumber) {
-        set = set | TermSet::OPERAND;
-    }
-    let binary_only = TermSet::of(&[
-        Terminal::Modulo,
-        Terminal::LogicAnd,
-        Terminal::LogicOr,
-        Terminal::Equal,
-        Terminal::Nequal,
-        Terminal::Caseequal,
-        Terminal::Casenequal,
-        Terminal::Leftshift,
-        Terminal::Rightshift,
-        Terminal::Gt,
-        Terminal::Lt,
-        Terminal::Gte,
-        Terminal::Lte,
-    ]);
-    if set.intersects(binary_only) {
-        set = set | TermSet::OPERATOR;
-    }
-    set
 }
 
 fn line_column(text: &str, at: usize) -> (usize, usize) {
@@ -171,25 +129,9 @@ fn context(text: &str, at: usize) -> String {
     format!("{before}{after}\n{}^\n", " ".repeat(expanded_len(before)))
 }
 
-fn syntax(text: &str, at: usize, found: &Found, expected: TermSet) -> ParseError {
-    let names: Vec<String> = if expected.is_empty() {
-        vec!["<END-OF-FILE>".to_owned()]
-    } else {
-        let mut names: Vec<String> = expected.names().map(str::to_owned).collect();
-        names.sort();
-        names
-    };
-    let found = match found {
-        Found::Token(scanned) => format!(
-            "{} {}",
-            scanned.terminal.name(),
-            python_repr(&text[scanned.start..scanned.start + scanned.len])
-        ),
-        Found::Char(c) => python_repr(&c.to_string()),
-        Found::End => "end of input".to_owned(),
-    };
+fn syntax(text: &str, at: usize, found: &str, expected: BTreeSet<String>) -> ParseError {
     let (line, column) = line_column(text, at);
-    let listed = names
+    let listed = expected
         .iter()
         .map(|name| python_repr(name))
         .collect::<Vec<_>>()
@@ -201,7 +143,7 @@ fn syntax(text: &str, at: usize, found: &Found, expected: TermSet) -> ParseError
     ParseError::Syntax(SyntaxError {
         line,
         column,
-        expected: names.into_iter().collect(),
+        expected,
         message,
     })
 }
@@ -221,7 +163,7 @@ fn failure(text: &str, failure: Failure) -> ParseError {
         })),
         Failure::Include { at, path } => ParseError::UnsupportedConstruct(positioned(at, &|line, column| {
             format!(
-                "INCLUDE {path} at {line}:{column} is not supported: OVI dropped INCLUDE after SDF 1.0. Paste the \
+                "INCLUDE \"{path}\" at {line}:{column} is not supported: OVI dropped INCLUDE after SDF 1.0. Paste the \
                  included file in its place."
             )
         })),
@@ -242,6 +184,5 @@ fn failure(text: &str, failure: Failure) -> ParseError {
         }
         Failure::Model(error) => ParseError::Model(error),
         Failure::Value(message) => ParseError::Value(message),
-        Failure::Unclosed => unreachable!("an unclosed file is reported as a syntax error"),
     }
 }
