@@ -1,11 +1,19 @@
+use unicode_general_category::{GeneralCategory, get_general_category};
+
 fn is_printable(c: char) -> bool {
-    let format_char = matches!(
-        c,
-        '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-    );
-    c == ' ' || !(c.is_control() || c.is_whitespace() || format_char || ('\u{e000}'..='\u{f8ff}').contains(&c))
+    use GeneralCategory::*;
+    c == ' '
+        || !matches!(
+            get_general_category(c),
+            Control
+                | Format
+                | Surrogate
+                | PrivateUse
+                | Unassigned
+                | LineSeparator
+                | ParagraphSeparator
+                | SpaceSeparator
+        )
 }
 
 /// Write *text* as Python's `repr` of a `str` does.
