@@ -2,7 +2,7 @@ mod arcs;
 mod arrival;
 mod search;
 
-pub use arcs::{GraphError, RegisterInput, TimingArc, TimingArcs};
+pub use arcs::{CellArcs, GraphError, RegisterInput, TimingArc, TimingArcs, TimingArcsBuilder};
 pub use arrival::{EndpointPair, Extreme, ExtremePath, PinArrivals, RegisterInputTiming};
 
 use crate::enums::{Divider, EntryType};

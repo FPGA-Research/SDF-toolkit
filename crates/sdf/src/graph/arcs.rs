@@ -195,8 +195,10 @@ impl Scope<'_> {
     }
 }
 
-#[derive(Default)]
-struct Builder {
+/// Turns delay entries and register checks into timing arcs, one entry at a time.
+pub struct TimingArcsBuilder {
+    divider: Divider,
+    traverse_registers: bool,
     table: ArcTable,
     register_arcs: IndexMap<ArcKey, TimingArc>,
     checks: IndexMap<(String, String), IndexMap<ArcKey, CheckLimits>>,
@@ -207,8 +209,60 @@ struct Builder {
     devices: Vec<(String, Option<String>)>,
 }
 
-impl Builder {
-    fn add(&mut self, entry: &Entry, scope: Scope<'_>, traverse_registers: bool) -> Result<(), GraphError> {
+/// Takes the entries of one cell instance into a [`TimingArcsBuilder`].
+pub struct CellArcs<'a> {
+    builder: &'a mut TimingArcsBuilder,
+    scope: Scope<'a>,
+}
+
+impl CellArcs<'_> {
+    /// Apply *entry* over the arcs of the entries before it.
+    pub fn add(&mut self, entry: &Entry) -> Result<(), GraphError> {
+        self.builder.add(entry, self.scope)
+    }
+}
+
+impl TimingArcsBuilder {
+    /// Start from the *base* arcs of the netlist.
+    pub fn new(base: Vec<TimingArc>, divider: Divider, traverse_registers: bool) -> Result<Self, GraphError> {
+        let mut table = ArcTable::default();
+        for arc in base {
+            let key = ArcKey::between(arc.entry_type, &arc.source, &arc.sink);
+            table.put(key, arc, DelayMode::Absolute)?;
+        }
+        Ok(Self {
+            divider,
+            traverse_registers,
+            table,
+            register_arcs: IndexMap::new(),
+            checks: IndexMap::new(),
+            register_instances: IndexSet::new(),
+            register_data: IndexSet::new(),
+            register_clocks: IndexSet::new(),
+            absolute_ports: HashSet::new(),
+            devices: Vec::new(),
+        })
+    }
+
+    /// Open *instance*, which must name one instance rather than the `*` wildcard.
+    pub fn cell<'a>(&'a mut self, cell_type: &'a str, instance: &'a str) -> Result<CellArcs<'a>, GraphError> {
+        if instance == "*" {
+            return Err(GraphError::WildcardInstance {
+                cell_type: cell_type.to_owned(),
+            });
+        }
+        let divider = self.divider;
+        Ok(CellArcs {
+            builder: self,
+            scope: Scope {
+                cell_type,
+                instance,
+                divider,
+            },
+        })
+    }
+
+    fn add(&mut self, entry: &Entry, scope: Scope<'_>) -> Result<(), GraphError> {
         match entry {
             Entry::Iopath(e) => {
                 let arc = scope.arc(&e.input.port, &e.output.port, e.delay.clone(), EntryType::Iopath);
@@ -242,7 +296,7 @@ impl Builder {
                     setup: (*kind == LimitCheckKind::Setup).then(|| limit.clone()),
                     hold: (*kind == LimitCheckKind::Hold).then(|| limit.clone()),
                 };
-                self.add_check(entry, limits, [&data.port, &reference.port], scope, traverse_registers);
+                self.add_check(entry, limits, [&data.port, &reference.port], scope);
                 Ok(())
             }
             Entry::CondPairCheck(CondPairCheck {
@@ -257,7 +311,7 @@ impl Builder {
                     setup: Some(first.clone()),
                     hold: Some(second.clone()),
                 };
-                self.add_check(entry, limits, [&data.port, &reference.port], scope, traverse_registers);
+                self.add_check(entry, limits, [&data.port, &reference.port], scope);
                 Ok(())
             }
             Entry::PathPulse(_)
@@ -306,21 +360,14 @@ impl Builder {
         Ok(())
     }
 
-    fn add_check(
-        &mut self,
-        entry: &Entry,
-        limits: CheckLimits,
-        [data, clock]: [&str; 2],
-        scope: Scope<'_>,
-        traverse_registers: bool,
-    ) {
+    fn add_check(&mut self, entry: &Entry, limits: CheckLimits, [data, clock]: [&str; 2], scope: Scope<'_>) {
         let key = qualify_key(entry.key(), scope.instance, scope.divider);
         self.register_instances.insert(scope.instance.to_owned());
         if let Some(setup) = &limits.setup {
             let arc = scope.arc(data, clock, uniform_delay(setup.clone()), entry.entry_type());
             self.register_data.insert(arc.source.clone());
             self.register_clocks.insert(arc.sink.clone());
-            if traverse_registers {
+            if self.traverse_registers {
                 self.register_arcs.insert(key.clone(), arc);
             }
         }
@@ -330,7 +377,8 @@ impl Builder {
             .insert(key, limits);
     }
 
-    fn finish(self) -> Result<TimingArcs, GraphError> {
+    /// Return the arcs, or an error if a DEVICE delay found no arc to apply to.
+    pub fn finish(self) -> Result<TimingArcs, GraphError> {
         for (instance, output) in self.devices {
             if self.table.device_arcs(&instance, output.as_deref()).is_empty() {
                 return Err(GraphError::UnplacedDevice { instance, output });
@@ -367,26 +415,12 @@ impl Builder {
 impl TimingArcs {
     /// Apply every delay entry of *file*, in order, over the *base* arcs of its netlist.
     pub fn build(file: &SdfFile, base: Vec<TimingArc>, traverse_registers: bool) -> Result<Self, GraphError> {
-        let mut builder = Builder::default();
-        for arc in base {
-            let key = ArcKey::between(arc.entry_type, &arc.source, &arc.sink);
-            builder.table.put(key, arc, DelayMode::Absolute)?;
-        }
-        let divider = file.header.effective_divider();
+        let mut builder = TimingArcsBuilder::new(base, file.header.effective_divider(), traverse_registers)?;
         for (cell_type, instances) in &file.cells {
             for (instance, entries) in instances {
-                if instance == "*" {
-                    return Err(GraphError::WildcardInstance {
-                        cell_type: cell_type.clone(),
-                    });
-                }
-                let scope = Scope {
-                    cell_type,
-                    instance,
-                    divider,
-                };
+                let mut cell = builder.cell(cell_type, instance)?;
                 for entry in entries {
-                    builder.add(entry, scope, traverse_registers)?;
+                    cell.add(entry)?;
                 }
             }
         }

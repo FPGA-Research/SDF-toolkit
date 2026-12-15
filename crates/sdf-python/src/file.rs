@@ -78,7 +78,7 @@ pub fn file_object(py: Python<'_>, file: SdfFile) -> PyResult<PySDFFile> {
     })
 }
 
-fn entry_of(entry: &Bound<'_, PyAny>) -> PyResult<Entry> {
+pub fn entry_of(entry: &Bound<'_, PyAny>) -> PyResult<Entry> {
     macro_rules! cast_chain {
         ($($class:ty),*) => {
             $(if let Ok(entry) = entry.cast_exact::<$class>() {

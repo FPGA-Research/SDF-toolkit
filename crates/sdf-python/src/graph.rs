@@ -1,7 +1,7 @@
 use crate::decimal::{decimal, opt_decimal, to_number};
 use crate::enums::{Member, member};
 use crate::errors::{graph_error, search_error};
-use crate::file::sdf_file;
+use crate::file::entry_of;
 use crate::model::ToPy;
 use crate::sdffile::PySDFFile;
 use crate::values::{PyDelayValues, PyValues};
@@ -10,7 +10,7 @@ use pyo3::exceptions::PyKeyError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyFrozenSet, PyList, PyString, PyTuple, PyType};
-use sdf::graph::{ArcId, Extreme, PinArrivals};
+use sdf::graph::{ArcId, Extreme, PinArrivals, TimingArcsBuilder};
 use sdf::{
     Corner, Divider, EdgeSelect, EntryType, Number, RegisterInput, SearchError, TimingArc, TimingArcs, TimingGraph,
 };
@@ -210,12 +210,24 @@ impl PyTimingGraph {
         base: Vec<TimingEdge>,
         traverse_registers: bool,
     ) -> PyResult<Self> {
-        let file = sdf_file(py, &sdf)?;
+        let divider = sdf.header.get().0.effective_divider();
         let base = base.into_iter().map(TimingArc::from).collect();
-        let graph = py
-            .detach(|| TimingGraph::build(&file, base, traverse_registers))
-            .map_err(graph_error)?;
-        Ok(Self::fresh(graph))
+        let mut builder = TimingArcsBuilder::new(base, divider, traverse_registers).map_err(graph_error)?;
+        for (cell_type, instances) in sdf.cells.bind(py).iter() {
+            let cell_type = cell_type.extract::<String>()?;
+            for (instance, entries) in instances.cast::<PyDict>()?.iter() {
+                let instance = instance.extract::<String>()?;
+                let mut cell = builder.cell(&cell_type, &instance).map_err(graph_error)?;
+                for entry in entries.try_iter()? {
+                    cell.add(&entry_of(&entry?)?).map_err(graph_error)?;
+                }
+            }
+        }
+        let graph = py.detach(|| {
+            let arcs = builder.finish()?;
+            Ok(TimingGraph::new([], arcs, divider))
+        });
+        Ok(Self::fresh(graph.map_err(graph_error)?))
     }
 
     #[getter]
