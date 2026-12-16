@@ -576,6 +576,31 @@ class TestEntries:
     def test_dict_round_trip(self, entry):
         assert entry_from_dict(entry_to_dict(entry)) == entry
 
+    @pytest.mark.parametrize(
+        ("change", "error"),
+        [
+            pytest.param({"limit": None}, TypeError, id="value-of-another-kind"),
+            pytest.param({"limit": {"max": 1}}, ValueError, id="value-without-a-key"),
+            pytest.param(
+                {"limit": {"min": 1, "typ": 1, "max": 1, "avg": 1}},
+                ValueError,
+                id="value-with-an-unknown-key",
+            ),
+            pytest.param({"type": "bogus"}, ValueError, id="unknown-type"),
+        ],
+    )
+    def test_from_dict_rejects_a_malformed_field(self, change, error):
+        data = entry_to_dict(Width(port=TimingPortSpec("clk"), limit=_v(1)))
+        with pytest.raises(error):
+            entry_from_dict({**data, **change})
+
+    @pytest.mark.parametrize("entry", _ENTRIES, ids=lambda e: str(e.type))
+    def test_from_dict_needs_every_field(self, entry):
+        data = entry_to_dict(entry)
+        for name in data:
+            with pytest.raises(KeyError, match=name):
+                entry_from_dict({k: v for k, v in data.items() if k != name})
+
     @pytest.mark.parametrize("entry", _ENTRIES, ids=lambda e: str(e.type))
     @pytest.mark.parametrize(
         "clone",
