@@ -1,44 +1,14 @@
 """Timescale-aware delay normalization for SDF files."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from decimal import Decimal
+from typing import Any
 
-from sdf_toolkit.core.checks import (
-    BidirectSkew,
-    Hold,
-    NoChange,
-    Period,
-    Recovery,
-    Recrem,
-    Removal,
-    Setup,
-    SetupHold,
-    Skew,
-    Width,
-)
-from sdf_toolkit.core.delays import (
-    Device,
-    Interconnect,
-    Iopath,
-    NetDelay,
-    PathPulse,
-    PathPulsePercent,
-    Port,
-)
-from sdf_toolkit.core.sdffile import Entry, Label, SDFFile
-from sdf_toolkit.core.timingenv import (
-    Arrival,
-    Departure,
-    DiffConstraint,
-    PathConstraint,
-    PeriodConstraint,
-    SkewConstraint,
-    Slack,
-    SumConstraint,
-    Waveform,
-)
-from sdf_toolkit.core.values import Timescale
+from sdf_toolkit._native import field_values
+from sdf_toolkit.core.delays import PathPulsePercent, Retain
+from sdf_toolkit.core.sdffile import Entry, SDFFile
+from sdf_toolkit.core.timingenv import WaveformEdge
+from sdf_toolkit.core.values import DelayValues, Timescale, Values
 
 
 def normalize_delays(sdf: SDFFile, target: Timescale) -> SDFFile:
@@ -92,7 +62,7 @@ def normalize_delays(sdf: SDFFile, target: Timescale) -> SDFFile:
         return value * source_fs / target_fs
 
     return SDFFile(
-        header=replace(sdf.header, timescale=target),
+        header=sdf.header.replace(timescale=target),
         cells={
             cell_type: {
                 instance: [_scaled(entry, rescale) for entry in entries]
@@ -104,82 +74,27 @@ def normalize_delays(sdf: SDFFile, target: Timescale) -> SDFFile:
 
 
 def _scaled(entry: Entry, rescale: Callable[[Decimal], Decimal]) -> Entry:
-    """Return *entry* with *rescale* applied to every value."""
-    match entry:
-        case Iopath():
-            return replace(
-                entry,
-                delay=entry.delay.map(rescale),
-                retain=tuple(r.map(rescale) for r in entry.retain),
-            )
-        case Port() | Interconnect() | Device() | NetDelay() | Label():
-            return replace(entry, delay=entry.delay.map(rescale))
-        case PathPulse():
-            return replace(
-                entry,
-                reject=entry.reject.map(rescale),
-                error=None if entry.error is None else entry.error.map(rescale),
-            )
-        case PathPulsePercent():
-            # Percentages of the path delay carry no time unit.
-            return entry
-        case Setup() | Hold() | Recovery() | Removal() | Skew() | Width() | Period():
-            return replace(entry, limit=entry.limit.map(rescale))
-        case SetupHold():
-            return replace(
-                entry, setup=entry.setup.map(rescale), hold=entry.hold.map(rescale)
-            )
-        case Recrem():
-            return replace(
-                entry,
-                recovery=entry.recovery.map(rescale),
-                removal=entry.removal.map(rescale),
-            )
-        case BidirectSkew():
-            return replace(
-                entry,
-                first_limit=entry.first_limit.map(rescale),
-                second_limit=entry.second_limit.map(rescale),
-            )
-        case NoChange():
-            return replace(
-                entry, setup=entry.setup.map(rescale), hold=entry.hold.map(rescale)
-            )
-        case PathConstraint():
-            return replace(
-                entry, rise=entry.rise.map(rescale), fall=entry.fall.map(rescale)
-            )
-        case SumConstraint() | DiffConstraint():
-            return replace(
-                entry,
-                rise=entry.rise.map(rescale),
-                fall=None if entry.fall is None else entry.fall.map(rescale),
-            )
-        case PeriodConstraint() | SkewConstraint():
-            return replace(entry, limit=entry.limit.map(rescale))
-        case Arrival() | Departure():
-            return replace(
-                entry,
-                earliest_rise=entry.earliest_rise.map(rescale),
-                latest_rise=entry.latest_rise.map(rescale),
-                earliest_fall=entry.earliest_fall.map(rescale),
-                latest_fall=entry.latest_fall.map(rescale),
-            )
-        case Slack():
-            return replace(
-                entry,
-                rise_setup=entry.rise_setup.map(rescale),
-                fall_setup=entry.fall_setup.map(rescale),
-                rise_hold=entry.rise_hold.map(rescale),
-                fall_hold=entry.fall_hold.map(rescale),
-                period=None if entry.period is None else rescale(entry.period),
-            )
-        case Waveform():
-            return replace(
-                entry,
-                period=rescale(entry.period),
-                edges=tuple(
-                    replace(e, offsets=tuple(rescale(o) for o in e.offsets))
-                    for e in entry.edges
-                ),
-            )
+    """Return *entry* with *rescale* applied to every value in time units.
+
+    The limits of a PATHPULSEPERCENT are percentages of the path delay.
+    """
+    if isinstance(entry, PathPulsePercent):
+        return entry
+    fields: dict[str, Any] = {
+        name: _rescaled(value, rescale) for name, value in field_values(entry).items()
+    }
+    return entry.replace(**fields)
+
+
+def _rescaled(value: object, rescale: Callable[[Decimal], Decimal]) -> object:
+    match value:
+        case Decimal():
+            return rescale(value)
+        case Values() | DelayValues() | Retain():
+            return value.map(rescale)
+        case WaveformEdge():
+            return value.replace(offsets=tuple(map(rescale, value.offsets)))
+        case tuple():
+            return tuple(_rescaled(item, rescale) for item in value)
+        case _:
+            return value

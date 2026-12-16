@@ -6,10 +6,27 @@ on:
   pull_request:
 
 jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test the sdf crate
+        run: cargo test -p sdf
+
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install the latest version of uv
         uses: astral-sh/setup-uv@v7
         with:
@@ -22,6 +39,12 @@ jobs:
         run: uv run ruff format --check .
       - name: Type check
         run: uv run ty check
+      - name: Check that the generated part of the stub is current
+        run: |
+          uv run python scripts/entry_stub.py
+          git diff --exit-code src/sdf_toolkit/_native.pyi
+      - name: Check the extension stub against the runtime
+        run: uv run python -m mypy.stubtest --mypy-config-file pyproject.toml --allowlist stubtest-allowlist.txt sdf_toolkit._native
 
   test:
     runs-on: ubuntu-latest
@@ -30,6 +53,8 @@ jobs:
         python-version: ["3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install the latest version of uv and set the python version
         uses: astral-sh/setup-uv@v7
         with:
@@ -38,3 +63,22 @@ jobs:
         run: uv sync --locked
       - name: Test with python ${{ matrix.python-version }}
         run: uv run pytest --cov=sdf_toolkit --cov-report=term-missing
+
+  wheels:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          args: --release --out dist
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+      - name: Import the built wheel
+        shell: bash
+        run: uv run --isolated --no-project --with dist/*.whl python -c "import sdf_toolkit._native"

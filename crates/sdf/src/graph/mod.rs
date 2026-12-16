@@ -1,0 +1,370 @@
+mod arcs;
+mod arrival;
+mod search;
+
+pub use arcs::{CellArcs, GraphError, RegisterInput, TimingArc, TimingArcs, TimingArcsBuilder};
+pub use arrival::{EndpointPair, Extreme, ExtremePath, PinArrivals, RegisterInputTiming};
+
+use crate::enums::{Divider, EntryType};
+use crate::file::SdfFile;
+use crate::number::{Number, decimal_str};
+use crate::repr::python_repr;
+use crate::values::RvalueCount;
+use indexmap::IndexSet;
+use itertools::Itertools;
+use petgraph::Direction::{self, Incoming, Outgoing};
+use petgraph::graph::{DiGraph, NodeIndex};
+use std::collections::HashSet;
+use std::sync::{Arc, OnceLock};
+
+pub type PinId = NodeIndex;
+/// Index of an arc among the arcs of the graph every derived graph shares.
+pub type ArcId = u32;
+
+fn id(index: usize) -> u32 {
+    u32::try_from(index).expect("a timing graph holds fewer than 2^32 pins and arcs")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoopPlace {
+    Between { source: String, sink: String },
+    Downstream { seeds: usize },
+    WholeGraph,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SearchError {
+    #[error("Node {} not in graph", python_repr(pin))]
+    UnknownPin { pin: String },
+    #[error("Longest-path search does not support loops: {}", cycle.join(" -> "))]
+    Loop { cycle: Vec<String>, place: LoopPlace },
+    #[error("nearest_path() needs at least one target pin")]
+    NoTargets,
+    #[error("convergence_pin() needs at least one source pin")]
+    NoSources,
+    #[error("An arrival pass needs at least one seed pin with its start time.")]
+    NoSeeds,
+    #[error(
+        "No arc joins the pin pairs [{}] ({} in all), so there is nothing to disable. Name pairs from edges().",
+        shown_pairs(pairs),
+        pairs.len()
+    )]
+    NoArcToDisable { pairs: Vec<(String, String)> },
+    #[error(
+        "lightest_path() needs non-negative weights, but the arc {source_pin} -> {sink_pin} weighs {}",
+        decimal_str(weight)
+    )]
+    NegativeWeight {
+        source_pin: String,
+        sink_pin: String,
+        weight: Number,
+    },
+    #[error(
+        "EdgeSelect.BEST takes the smallest transition of each path, and the path maximising that minimum has no \
+         longest-path form. Use rank_paths, which enumerates every path, to rank by BEST."
+    )]
+    BestOfLongest,
+    #[error(
+        "EdgeSelect.WORST takes the largest transition of each path, and the path minimising that maximum has no \
+         shortest-path form. Use rank_paths with descending=False, which enumerates every path, to rank by WORST."
+    )]
+    WorstOfShortest,
+}
+
+fn shown_pairs(pairs: &[(String, String)]) -> String {
+    pairs
+        .iter()
+        .take(5)
+        .map(|(source, sink)| format!("({}, {})", python_repr(source), python_repr(sink)))
+        .join(", ")
+}
+
+/// One edge for each arc, so that the edges of a pin come in the order the graph holds its arcs.
+type Links = DiGraph<(), ArcId>;
+
+#[derive(Debug, Default)]
+struct Registers {
+    instances: IndexSet<String>,
+    data: IndexSet<String>,
+    clocks: IndexSet<String>,
+}
+
+/// Directed multigraph of timing arcs, with pins and arcs in the order they were added.
+#[derive(Debug)]
+pub struct TimingGraph {
+    divider: Divider,
+    pins: Arc<IndexSet<String>>,
+    pool: Arc<Vec<TimingArc>>,
+    arcs: Vec<ArcId>,
+    links: Links,
+    registers: Arc<Registers>,
+    register_inputs: Vec<RegisterInput>,
+    times_x: bool,
+    data_paths: OnceLock<Box<Self>>,
+    clock_paths: OnceLock<Box<Self>>,
+}
+
+impl TimingGraph {
+    /// Hold *pins*, then the pins of the arcs, then the pins of the register checks.
+    pub fn new(pins: impl IntoIterator<Item = String>, arcs: TimingArcs, divider: Divider) -> Self {
+        let mut held: IndexSet<String> = pins.into_iter().collect();
+        for arc in &arcs.arcs {
+            for pin in [&arc.source, &arc.sink] {
+                if !held.contains(pin) {
+                    held.insert(pin.clone());
+                }
+            }
+        }
+        for input in &arcs.register_inputs {
+            held.insert(input.data.clone());
+            held.insert(input.clock.clone());
+        }
+        let members = (0..id(arcs.arcs.len())).collect();
+        Self::assemble(
+            divider,
+            Arc::new(held),
+            Arc::new(arcs.arcs),
+            members,
+            Arc::new(Registers {
+                instances: arcs.register_instances,
+                data: arcs.register_data,
+                clocks: arcs.register_clocks,
+            }),
+            arcs.register_inputs,
+        )
+    }
+
+    pub fn build(file: &SdfFile, base: Vec<TimingArc>, traverse_registers: bool) -> Result<Self, GraphError> {
+        let arcs = TimingArcs::build(file, base, traverse_registers)?;
+        Ok(Self::new([], arcs, file.header.effective_divider()))
+    }
+
+    fn assemble(
+        divider: Divider,
+        pins: Arc<IndexSet<String>>,
+        pool: Arc<Vec<TimingArc>>,
+        arcs: Vec<ArcId>,
+        registers: Arc<Registers>,
+        register_inputs: Vec<RegisterInput>,
+    ) -> Self {
+        let links = link(&pins, &pool, &arcs);
+        let times_x = arcs
+            .iter()
+            .any(|&arc| pool[arc as usize].delay.count() == RvalueCount::Twelve);
+        Self {
+            divider,
+            pins,
+            pool,
+            arcs,
+            links,
+            registers,
+            register_inputs,
+            times_x,
+            data_paths: OnceLock::new(),
+            clock_paths: OnceLock::new(),
+        }
+    }
+
+    fn without_arcs(&self, dropped: impl Fn(&TimingArc) -> bool) -> Self {
+        let kept = self.arcs.iter().copied().filter(|&arc| !dropped(self.arc(arc)));
+        Self::assemble(
+            self.divider,
+            Arc::clone(&self.pins),
+            Arc::clone(&self.pool),
+            kept.collect(),
+            Arc::clone(&self.registers),
+            self.register_inputs.clone(),
+        )
+    }
+
+    /// Keep the pins whose name starts with *prefix* and the arcs between them.
+    pub fn within(&self, prefix: &str) -> Self {
+        let inside = |pin: &String| pin.starts_with(prefix);
+        let arcs = self.arcs.iter().copied().filter(|&arc| {
+            let TimingArc { source, sink, .. } = self.arc(arc);
+            inside(source) && inside(sink)
+        });
+        let register_inputs = self
+            .register_inputs
+            .iter()
+            .filter(|input| inside(&input.data) && inside(&input.clock));
+        Self::assemble(
+            self.divider,
+            Arc::new(self.pins.iter().filter(|pin| inside(pin)).cloned().collect()),
+            Arc::clone(&self.pool),
+            arcs.collect(),
+            Arc::clone(&self.registers),
+            register_inputs.cloned().collect(),
+        )
+    }
+
+    /// Drop the setup arcs and the IOPATH arcs of registers.
+    pub fn combinational(&self) -> Self {
+        self.without_arcs(|arc| {
+            is_setup(arc) || (arc.entry_type == EntryType::Iopath && self.registers.instances.contains(&arc.instance))
+        })
+    }
+
+    fn data_paths(&self) -> &Self {
+        self.data_paths.get_or_init(|| Box::new(self.combinational()))
+    }
+
+    fn clock_paths(&self) -> &Self {
+        self.clock_paths.get_or_init(|| Box::new(self.without_arcs(is_setup)))
+    }
+
+    /// Drop every arc from the first to the second pin of each pair.
+    pub fn disabled(&self, pairs: &[(String, String)]) -> Result<Self, SearchError> {
+        let mut missing: Vec<_> = pairs.iter().filter(|pair| !self.joins(pair)).cloned().collect();
+        if !missing.is_empty() {
+            missing.sort();
+            missing.dedup();
+            return Err(SearchError::NoArcToDisable { pairs: missing });
+        }
+        let pairs: HashSet<(&str, &str)> = pairs.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        Ok(self.without_arcs(|arc| pairs.contains(&(arc.source.as_str(), arc.sink.as_str()))))
+    }
+
+    fn joins(&self, (source, sink): &(String, String)) -> bool {
+        match (self.pins.get_index_of(source), self.pins.get_index_of(sink)) {
+            (Some(source), Some(sink)) => self.links.contains_edge(PinId::new(source), PinId::new(sink)),
+            _ => false,
+        }
+    }
+
+    pub const fn divider(&self) -> Divider {
+        self.divider
+    }
+
+    pub fn pins(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.pins.iter().map(String::as_str)
+    }
+
+    pub fn name(&self, pin: PinId) -> &str {
+        &self.pins[pin.index()]
+    }
+
+    fn pin(&self, name: &str) -> Result<PinId, SearchError> {
+        self.pins
+            .get_index_of(name)
+            .map(PinId::new)
+            .ok_or_else(|| SearchError::UnknownPin { pin: name.to_owned() })
+    }
+
+    pub fn arc(&self, arc: ArcId) -> &TimingArc {
+        &self.pool[arc as usize]
+    }
+
+    /// Every arc the graph shares with the graphs derived from it, indexed by [`ArcId`].
+    pub fn pool(&self) -> &[TimingArc] {
+        &self.pool
+    }
+
+    /// The arcs in the order they were added.
+    pub fn arcs(&self) -> &[ArcId] {
+        &self.arcs
+    }
+
+    /// The arcs source pin by source pin.
+    pub fn edges(&self) -> impl Iterator<Item = ArcId> {
+        let pins = self.links.node_indices();
+        pins.flat_map(|pin| self.links.edges(pin)).map(|edge| *edge.weight())
+    }
+
+    pub fn successors(&self, pin: &str) -> Result<Vec<ArcId>, SearchError> {
+        self.linked(pin, Outgoing)
+    }
+
+    pub fn predecessors(&self, pin: &str) -> Result<Vec<ArcId>, SearchError> {
+        self.linked(pin, Incoming)
+    }
+
+    fn linked(&self, pin: &str, direction: Direction) -> Result<Vec<ArcId>, SearchError> {
+        let edges = self.links.edges_directed(self.pin(pin)?, direction);
+        Ok(edges.map(|edge| *edge.weight()).collect())
+    }
+
+    fn unlinked(&self, direction: Direction) -> impl Iterator<Item = &str> {
+        self.links.externals(direction).map(|pin| self.name(pin))
+    }
+
+    fn ends<'a>(&'a self, direction: Direction, register_pins: &'a IndexSet<String>) -> Vec<&'a str> {
+        let mut ends: Vec<&str> = self
+            .unlinked(direction)
+            .chain(
+                register_pins
+                    .iter()
+                    .filter(|pin| self.pins.contains(*pin))
+                    .map(String::as_str),
+            )
+            .collect();
+        ends.sort_unstable();
+        ends.dedup();
+        ends
+    }
+
+    /// The pins no arc enters and the register clock pins, by name.
+    pub fn startpoints(&self) -> Vec<&str> {
+        self.ends(Incoming, &self.registers.clocks)
+    }
+
+    /// The pins no arc leaves and the register data pins, by name.
+    pub fn endpoints(&self) -> Vec<&str> {
+        self.ends(Outgoing, &self.registers.data)
+    }
+
+    pub fn primary_inputs(&self) -> Vec<&str> {
+        self.unlinked(Incoming).filter(|p| self.is_top_level(p)).collect()
+    }
+
+    pub fn primary_outputs(&self) -> Vec<&str> {
+        self.unlinked(Outgoing).filter(|p| self.is_top_level(p)).collect()
+    }
+
+    fn is_top_level(&self, pin: &str) -> bool {
+        crate::identifiers::split_path(pin, self.divider).len() == 1
+    }
+
+    pub fn register_inputs(&self) -> &[RegisterInput] {
+        &self.register_inputs
+    }
+
+    pub fn register_instances(&self) -> &IndexSet<String> {
+        &self.registers.instances
+    }
+
+    pub fn register_data(&self) -> &IndexSet<String> {
+        &self.registers.data
+    }
+
+    pub fn register_clocks(&self) -> &IndexSet<String> {
+        &self.registers.clocks
+    }
+}
+
+/// Join the pins pair by pair as the pairs first appear, last pair first as petgraph lists the newest edge first.
+fn link(pins: &IndexSet<String>, pool: &[TimingArc], arcs: &[ArcId]) -> Links {
+    let index = |pin: &String| PinId::new(pins.get_index_of(pin).expect("the graph holds the pins of its arcs"));
+    let mut pairs = IndexSet::with_capacity(arcs.len());
+    let mut paired: Vec<(usize, ArcId)> = arcs
+        .iter()
+        .map(|&arc| {
+            let TimingArc { source, sink, .. } = &pool[arc as usize];
+            (pairs.insert_full((index(source), index(sink))).0, arc)
+        })
+        .collect();
+    paired.sort_by_key(|&(pair, _)| pair);
+    let mut links = Links::with_capacity(pins.len(), arcs.len());
+    for _ in pins {
+        links.add_node(());
+    }
+    for (pair, arc) in paired.into_iter().rev() {
+        let (source, sink) = pairs[pair];
+        links.add_edge(source, sink, arc);
+    }
+    links
+}
+
+fn is_setup(arc: &TimingArc) -> bool {
+    matches!(arc.entry_type, EntryType::Setup | EntryType::Setuphold)
+}

@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - master
-  # Allow manual trigger to publish the latest tagged version to PyPI
   workflow_dispatch:
 
 permissions:
@@ -23,28 +22,63 @@ jobs:
         with:
           release-type: python
 
-  # Runs when release-please creates a release (push) or on manual dispatch.
-  # Uses !cancelled() instead of always() to avoid publishing after cancellation.
-  publish:
+  wheels:
+    needs: release-please
+    if: |
+      !cancelled()
+      && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created)
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      matrix:
+        platform:
+          - { runner: ubuntu-latest, target: x86_64, manylinux: auto }
+          - { runner: ubuntu-latest, target: aarch64, manylinux: auto }
+          - { runner: macos-latest, target: x86_64, manylinux: "" }
+          - { runner: macos-latest, target: aarch64, manylinux: "" }
+          - { runner: windows-latest, target: x64, manylinux: "" }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          manylinux: ${{ matrix.platform.manylinux }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.platform.runner }}-${{ matrix.platform.target }}
+          path: dist
+
+  sdist:
     needs: release-please
     if: |
       !cancelled()
       && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+      - name: Build the sdist
+        uses: PyO3/maturin-action@v1
         with:
-          # hatch-vcs needs full history to resolve version from git tags
-          fetch-depth: 0
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist
 
+  publish:
+    needs: [wheels, sdist]
+    if: ${{ !cancelled() && needs.wheels.result == 'success' && needs.sdist.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Install uv
         uses: astral-sh/setup-uv@v7
-
-      - name: Build
-        run: uv build
-
       - name: Publish to PyPI
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}
-        run: uv publish
+        run: uv publish dist/*

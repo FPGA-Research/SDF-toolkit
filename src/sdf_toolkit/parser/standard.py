@@ -1,13 +1,9 @@
-"""SDF standards the parser can hold a file to, and the options of one parse.
+"""SDF standards the parser can hold a file to.
 
-One superset grammar reads both OVI SDF 3.0 and IEEE 1497, and the
-transformer rejects what the chosen standard forbids as each rule reduces.
-Only the reduction sees the raw text a rule needs, such as the delval count
-of a ``RETAIN`` before padding, the entries one ``COND`` wraps and the token
-positions for the error.
+One superset grammar in the Rust parser reads both OVI SDF 3.0 and IEEE 1497,
+and the parser rejects what the chosen standard forbids as each rule reduces.
 """
 
-from dataclasses import dataclass
 from enum import StrEnum
 
 # The version strings P1497 Draft 0.10 lists for SDFVERSION, in its order.
@@ -64,22 +60,3 @@ class SDFStandard(StrEnum):
             return None
         _, first = min(found)
         return next((s for s in cls if s.version == first), None)
-
-
-@dataclass(frozen=True, kw_only=True)
-class ParseOptions:
-    """The rules one parse holds the text to.
-
-    *standard* None applies the IEEE 1497 rules and skips the SDFVERSION
-    check; an explicit standard also requires the SDFVERSION not to name the
-    other one.  *loose_cond* lets a delay ``COND`` or ``CONDELSE`` wrap any
-    number of entries of any delay type, which neither standard allows.
-    """
-
-    standard: SDFStandard | None = None
-    loose_cond: bool = False
-
-    @property
-    def rules(self) -> SDFStandard:
-        """Return the standard whose construct rules this parse applies."""
-        return SDFStandard.IEEE_1497 if self.standard is None else self.standard

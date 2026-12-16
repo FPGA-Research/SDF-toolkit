@@ -1,0 +1,18 @@
+[package]
+name = "sdf-python"
+version = "0.1.0"
+description = "PyO3 binding of the sdf crate for the sdf_toolkit Python package"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+bigdecimal = { workspace = true }
+pyo3 = { workspace = true, features = ["num-bigint"] }
+sdf = { workspace = true }
+strum = { workspace = true }

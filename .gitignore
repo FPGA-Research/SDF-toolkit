@@ -48,3 +48,7 @@ docs/_build/
 /objects
 /refs
 /config
+
+# Rust build output
+/target
+/src/sdf_toolkit/*.so

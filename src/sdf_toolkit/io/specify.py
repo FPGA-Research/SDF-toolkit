@@ -236,7 +236,7 @@ def _mintypmax(values: Values, *, context: str) -> str:
     Raises
     ------
     AnnotationError
-        If a corner is missing or not finite, since Verilog needs all three.
+        If a corner is missing, since Verilog needs all three.
     """
     if values.is_empty():
         msg = f"{context}: an empty () value has no Verilog form"
@@ -249,9 +249,6 @@ def _mintypmax(values: Values, *, context: str) -> str:
             f"{context}: ({written}) lacks a corner; "
             "a Verilog min:typ:max needs all three"
         )
-        raise AnnotationError(msg)
-    if not all(v.is_finite() for v in present):
-        msg = f"{context}: {values} is not finite"
         raise AnnotationError(msg)
     return ":".join(format_whole(v) for v in present)
 

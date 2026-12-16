@@ -98,10 +98,9 @@ def test_ovi_reads_retain_with_any_delval_count():
         pytest.param(_file(_IOPATH, _RETAIN_4), IEEE, id="retain-ieee"),
     ],
 )
-def test_chunked_parse_raises_the_violation(text: str, standard: SDFStandard):
-    """A violation in a worker's chunk surfaces as itself, not as a split fault."""
+def test_violation_in_a_later_cell_raises(text: str, standard: SDFStandard):
     with pytest.raises(StandardViolationError):
-        parse_sdf(text, workers=2, standard=standard)
+        parse_sdf(text, standard=standard)
 
 
 @pytest.mark.parametrize(
@@ -158,11 +157,10 @@ def test_version_check_passes(version: str, standard: SDFStandard | None):
     parse_sdf(_versioned(version), standard=standard)
 
 
-def test_chunked_parse_raises_the_version_mismatch():
-    """An SDFVERSION after the cells sits in a worker's chunk."""
+def test_version_after_the_cells_raises_the_mismatch():
     text = _file(_IOPATH, _IOPATH)[:-1] + '(SDFVERSION "4.0"))'
     with pytest.raises(StandardMismatchError):
-        parse_sdf(text, workers=2, standard=OVI)
+        parse_sdf(text, standard=OVI)
 
 
 @pytest.mark.parametrize(
@@ -237,9 +235,7 @@ def test_strict_cond_applies_under_either_standard(standard: SDFStandard):
         parse_sdf(_file(_delay("(COND en (PORT a (1)))")), standard=standard)
 
 
-def test_loose_cond_reaches_the_workers():
-    # A worker without the option fails its chunk, and the serial re-parse
-    # then accepts the file and reports a split fault instead.
+def test_loose_cond_applies_to_every_cell():
     text = _file(_IOPATH, _delay("(COND en (PORT a (1)))"))
-    sdf = parse_sdf(text, workers=2, loose_cond=True)
+    sdf = parse_sdf(text, loose_cond=True)
     assert set(sdf.cells["C"]) == {"u0", "u1"}

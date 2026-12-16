@@ -1,0 +1,25 @@
+[package]
+name = "sdf"
+version = "0.1.0"
+description = "Standard Delay Format (IEEE 1497, OVI SDF 3.0) object model, parser and writer"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+annotate-snippets.workspace = true
+bigdecimal.workspace = true
+derive_more.workspace = true
+indexmap.workspace = true
+itertools.workspace = true
+lalrpop-util.workspace = true
+petgraph.workspace = true
+strum.workspace = true
+thiserror.workspace = true
+unicode-general-category.workspace = true
+
+[build-dependencies]
+lalrpop.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true

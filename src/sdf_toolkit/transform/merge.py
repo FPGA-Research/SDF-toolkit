@@ -10,7 +10,6 @@ Every file must use one hierarchy divider, since a merged path list mixing
 fields come from the first file.
 """
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from sdf_toolkit.core.enums import CaseInsensitiveStrEnum
@@ -164,7 +163,7 @@ def _merged_header(headers: list[SDFHeader]) -> SDFHeader:
     if len(designs) > 1:
         msg = f"Files name different DESIGNs {sorted(designs)}"
         raise MergeError(msg)
-    return replace(headers[0], design=designs.pop() if designs else None)
+    return headers[0].replace(design=designs.pop() if designs else None)
 
 
 def _merge_cells(

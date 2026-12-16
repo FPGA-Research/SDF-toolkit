@@ -97,7 +97,7 @@ class TestToDecimal:
                         fall_setup=Values(),
                         rise_hold=Values(),
                         fall_hold=Values(),
-                        period=0.5,  # ty: ignore[invalid-argument-type]
+                        period=0.5,
                     ).period
                 ),
                 id="slack-period",
@@ -106,7 +106,7 @@ class TestToDecimal:
                 lambda: (
                     Waveform(
                         port="c",
-                        period=10,  # ty: ignore[invalid-argument-type]
+                        period=10,
                         edges=(
                             WaveformEdge(edge="posedge", offsets=(0,)),  # ty: ignore[invalid-argument-type]
                             WaveformEdge(edge="negedge", offsets=(5,)),  # ty: ignore[invalid-argument-type]

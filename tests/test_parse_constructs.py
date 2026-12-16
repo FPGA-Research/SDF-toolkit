@@ -1,8 +1,7 @@
-"""Tests for sdf_transformers.py -- transformer coverage for edge cases."""
+"""Tests for how the parser lowers SDF constructs into the model."""
 
 import pytest
 from conftest import DATA_DIR
-from lark import Token
 
 from sdf_toolkit.core.checks import Hold, Period, Recovery, Setup, SetupHold, Width
 from sdf_toolkit.core.delays import (
@@ -20,8 +19,7 @@ from sdf_toolkit.core.timingenv import PathConstraint
 from sdf_toolkit.core.values import Timescale, Values
 from sdf_toolkit.io import sdfparse
 from sdf_toolkit.parser import SDFParseError
-from sdf_toolkit.parser.parser import get_parser, parse_sdf
-from sdf_toolkit.parser.transformers import SDFTransformer
+from sdf_toolkit.parser.parser import parse_sdf
 
 _CELL_HEAD = (
     '(DELAYFILE (SDFVERSION "3.0") (DIVIDER /) (TIMESCALE 1 ns)'
@@ -314,19 +312,7 @@ class TestDeviceDelays:
 class TestEmptyRvalue:
     def test_empty_rvalue_produces_default_values(self):
         """An rvalue ``()`` gives no value at any corner."""
-        assert SDFTransformer().empty_rvalue([]) == Values()
-
-
-class TestInvalidPortSpec:
-    def test_invalid_port_spec_raises(self):
-        """port_spec with >2 args raises ValueError."""
-        t = SDFTransformer()
-        with pytest.raises(ValueError, match="Invalid port_spec"):
-            t.port_spec(
-                Token("ID", "posedge"),
-                Token("ID", "CLK"),
-                Token("ID", "extra"),
-            )
+        assert _only_entry_values(_wrap_delay("(IOPATH A Z ())")) == Values()
 
 
 class TestPeriodCheck:
@@ -546,38 +532,3 @@ class TestTimescale:
     def test_invalid_timescale_raises(self, written: str):
         with pytest.raises(ValueError, match="timescale"):
             parse_sdf(f'(DELAYFILE (SDFVERSION "3.0") (TIMESCALE {written}))')
-
-
-@pytest.mark.parametrize(
-    "call",
-    [
-        lambda t: t.absolute(object()),
-        lambda t: t.increment(None),
-        lambda t: t.cond_delay(Token("COND", "COND"), None, 1.0),
-    ],
-    ids=["absolute", "increment", "cond_delay"],
-)
-def test_unexpected_child_raises(call):
-    """A child the grammar cannot produce raises instead of being skipped."""
-    with pytest.raises(TypeError, match="Unexpected"):
-        call(SDFTransformer())
-
-
-def _callbacks(cls: type) -> list[str]:
-    return sorted(
-        name
-        for klass in cls.__mro__
-        if klass.__module__ == SDFTransformer.__module__
-        for name, value in vars(klass).items()
-        if callable(value) and not name.startswith("_") and name != "reset"
-    )
-
-
-@pytest.mark.parametrize("name", _callbacks(SDFTransformer))
-def test_every_callback_names_a_grammar_symbol(name: str):
-    """A callback the grammar cannot reach is dead code."""
-    parser = get_parser().parser
-    rules = {str(rule.origin.name) for rule in parser.rules}
-    aliases = {str(rule.alias) for rule in parser.rules if rule.alias}
-    terminals = {t.name for t in parser.terminals}
-    assert name in rules | aliases | terminals

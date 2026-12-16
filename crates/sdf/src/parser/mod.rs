@@ -1,0 +1,130 @@
+mod lower;
+mod report;
+
+lalrpop_util::lalrpop_mod!(
+    #[allow(unused_imports)]
+    grammar,
+    "/parser/grammar.rs"
+);
+
+use crate::error::ModelError;
+use crate::file::SdfFile;
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+use strum::{Display, EnumIter, EnumString, IntoEnumIterator};
+
+/// An SDF standard a parse can hold a file to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Display, EnumIter, EnumString)]
+pub enum SdfStandard {
+    #[strum(serialize = "ovi-3.0")]
+    Ovi30,
+    #[strum(serialize = "ieee-1497")]
+    Ieee1497,
+}
+
+const VERSION_STRINGS: [&str; 5] = ["1.0", "2.0", "2.1", "3.0", "4.0"];
+
+impl SdfStandard {
+    pub const fn full_name(self) -> &'static str {
+        match self {
+            Self::Ovi30 => "OVI SDF 3.0",
+            Self::Ieee1497 => "IEEE 1497 (SDF 4.0)",
+        }
+    }
+
+    pub const fn version(self) -> &'static str {
+        match self {
+            Self::Ovi30 => "3.0",
+            Self::Ieee1497 => "4.0",
+        }
+    }
+
+    pub const fn python_name(self) -> &'static str {
+        match self {
+            Self::Ovi30 => "OVI_3_0",
+            Self::Ieee1497 => "IEEE_1497",
+        }
+    }
+
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Ovi30 => Self::Ieee1497,
+            Self::Ieee1497 => Self::Ovi30,
+        }
+    }
+
+    /// The standard an SDFVERSION string names, read from its first listed version substring.
+    pub fn declared_by(sdfversion: &str) -> Option<Self> {
+        let first = VERSION_STRINGS
+            .iter()
+            .filter_map(|version| sdfversion.find(version).map(|index| (index, *version)))
+            .min()?;
+        Self::iter().find(|standard| standard.version() == first.1)
+    }
+
+    fn switch(self) -> String {
+        format!("--standard {self} (standard=SDFStandard.{})", self.python_name())
+    }
+}
+
+/// The rules one parse holds the text to; no standard applies the IEEE 1497 rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseOptions {
+    pub standard: Option<SdfStandard>,
+    pub loose_cond: bool,
+}
+
+impl ParseOptions {
+    pub fn rules(&self) -> SdfStandard {
+        self.standard.unwrap_or(SdfStandard::Ieee1497)
+    }
+}
+
+/// A syntax error at a 1-based line and column, with the names of the terminals expected there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyntaxError {
+    pub line: usize,
+    pub column: usize,
+    pub expected: BTreeSet<String>,
+    pub message: String,
+}
+
+/// An error a rule raises at the 1-based line and column of the token it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PositionedError {
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+}
+
+/// Why a parse failed; each variant names the Python exception class it maps to.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ParseError {
+    /// `SDFParseError`
+    #[error("{}", .0.message)]
+    Syntax(SyntaxError),
+    /// `UnsupportedConstructError`
+    #[error("{}", .0.message)]
+    UnsupportedConstruct(PositionedError),
+    /// `StandardViolationError`
+    #[error("{}", .0.message)]
+    StandardViolation(PositionedError),
+    /// `StandardMismatchError`
+    #[error("{0}")]
+    StandardMismatch(String),
+    /// `SDFModelError`
+    #[error("{0}")]
+    Model(ModelError),
+    /// `ValueError`
+    #[error("{0}")]
+    Value(String),
+}
+
+static PARSER: LazyLock<grammar::SdfFileParser> = LazyLock::new(grammar::SdfFileParser::new);
+
+/// Parse a whole SDF file.
+pub fn parse_sdf(text: &str, options: &ParseOptions) -> Result<SdfFile, ParseError> {
+    PARSER
+        .parse(options, text)
+        .map_err(|error| report::diagnose(text, error))
+}

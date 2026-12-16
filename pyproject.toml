@@ -1,6 +1,6 @@
 [project]
 name = "sdf-toolkit"
-dynamic = ["version"]
+version = "0.4.1"
 description = "Python library for working Standard Delay Format (SDF) Timing Annotation files."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -15,7 +15,6 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "lark[interegular]",
     "typer>=0.24.1",
     "rich>=14.3.3",
     "networkx",
@@ -32,32 +31,46 @@ Homepage = "https://github.com/KelvinChung2000/sdf-toolkit"
 docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]
 
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
 
-[tool.hatch.version]
-source = "vcs"
+[tool.maturin]
+manifest-path = "crates/sdf-python/Cargo.toml"
+python-source = "src"
+module-name = "sdf_toolkit._native"
+features = ["pyo3/extension-module"]
+include = [{ path = "tests/**/*", format = "sdist" }, { path = "CHANGELOG.md", format = "sdist" }, { path = "AUTHORS", format = "sdist" }]
 
-[tool.hatch.version.raw-options]
-version_scheme = "post-release"
-local_scheme = "no-local-version"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/sdf_toolkit"]
-
-[tool.hatch.build.targets.sdist]
-include = ["src", "tests", "README.md", "CHANGELOG.md", "LICENSE", "AUTHORS"]
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+    { file = "crates/**/*.lalrpop" },
+]
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "ruff", "pre-commit", "ty>=0.0.18"]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "pre-commit",
+    "ty>=0.0.18",
+    "mypy>=2.4.1",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "src"]
 python_files = ["test_*.py"]
 addopts = ["--doctest-modules"]
 
+[tool.mypy]
+mypy_path = "src"
+
 [tool.ty.environment]
 python-version = "3.12"
 
 [tool.ty.src]
-include = ["src/", "tests/"]
+include = ["scripts/", "src/", "tests/"]

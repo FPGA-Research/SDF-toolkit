@@ -164,7 +164,7 @@ class TestPortToInterconnect:
 
     def test_missing_top_module_raises(self) -> None:
         sdf = _sample_sdf()
-        sdf = replace(sdf, header=replace(sdf.header, design=None))
+        sdf = sdf.replace(header=sdf.header.replace(design=None))
         with pytest.raises(DriverResolutionError, match="no DESIGN"):
             port_to_interconnect(sdf, _sample_design())
 
@@ -246,7 +246,7 @@ class TestDelayModes:
     ) -> None:
         sdf = _sample_sdf()
         sdf.cells["INV"]["u_inv"] = [
-            replace(_port("i", value), mode=mode)
+            _port("i", value).replace(mode=mode)
             for value, mode in zip((0.4, 0.05), modes, strict=True)
         ]
         top = port_to_interconnect(sdf, _sample_design()).cells["port_top"][""]

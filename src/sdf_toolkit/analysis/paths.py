@@ -15,6 +15,8 @@ the longest simple path of a graph with a cycle is NP-hard and these functions
 do not approximate it.  With the default ``traverse_registers``, a register
 whose output feeds back to its own data input closes such a loop.  A search
 through a loop needs a source and sink whose cone avoids it.
+Of two paths with equal delay, the one whose arc into a pin comes first in the
+graph is kept.
 
 {func}`latest_arrivals` and {func}`earliest_arrivals` run the same passes from
 many seed pins at once, each starting at its own time, and keep every pin
@@ -27,27 +29,12 @@ which gives clock-to-output delays through a register's clock pin.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
-import networkx as nx
-
+from sdf_toolkit import _native
 from sdf_toolkit.core.enums import Corner, EdgeSelect, Transition
-from sdf_toolkit.core.pathgraph import (
-    TimingEdge,
-    TimingGraph,
-    TimingLoopError,
-    _Arrivals,
-    _arrivals,
-    _backtrack,
-    _cycle,
-    _extreme_path,
-    _path_counts,
-    _require_node,
-    _require_path_ends,
-    _seeded_extremes,
-    _transitions,
-)
+from sdf_toolkit.core.pathgraph import TimingEdge, TimingGraph
 from sdf_toolkit.core.values import (
     DEFAULT_TOLERANCE,
     DelayValues,
@@ -55,6 +42,10 @@ from sdf_toolkit.core.values import (
     Number,
     to_decimal,
 )
+
+
+def _rust(graph: TimingGraph) -> _native.TimingGraph:
+    return graph._native  # noqa: SLF001
 
 
 @dataclass
@@ -292,8 +283,7 @@ def critical_path(
     """
     return _ranked(
         graph,
-        _extreme_path(
-            graph.graph,
+        _rust(graph).extreme_path(
             source,
             sink,
             corner=corner,
@@ -365,8 +355,7 @@ def fastest_path(
     """
     return _ranked(
         graph,
-        _extreme_path(
-            graph.graph,
+        _rust(graph).extreme_path(
             source,
             sink,
             corner=corner,
@@ -444,8 +433,8 @@ def compute_slack(
     >>> compute_slack(g, "a/Y", "b/Y", period=Decimal(10))
     Decimal('5.5')
     """
-    found = _extreme_path(
-        graph.graph, source, sink, corner=corner, edge=edge, slowest=True
+    found = _rust(graph).extreme_path(
+        source, sink, through=None, corner=corner, edge=edge, slowest=True
     )
     if found is None or not found[1]:
         return None
@@ -472,93 +461,6 @@ class EndpointResult:
     sink: str
     critical_delay: Decimal | None
     path_count: int
-
-
-def _batch_longest(
-    graph: nx.MultiDiGraph,
-    *,
-    sources: list[str],
-    sinks: list[str],
-    transitions: tuple[Transition, ...],
-    corner: Corner,
-) -> list[EndpointResult]:
-    """One longest-path pass per source and transition over an acyclic graph."""
-    order = list(nx.topological_sort(graph))
-    position = {node: i for i, node in enumerate(order)}
-    results: list[EndpointResult] = []
-    for src in sources:
-        downstream = order[position[src] :]
-        counts = _path_counts(graph, source=src, order=downstream)
-        arrivals = [
-            _arrivals(
-                graph,
-                seeds={src: Decimal(0)},
-                order=downstream,
-                transition=t,
-                corner=corner,
-            )
-            for t in transitions
-        ]
-        for snk in sinks:
-            if snk == src or snk not in counts:
-                continue
-            times = [a[snk][0] for a in arrivals if snk in a]
-            results.append(
-                EndpointResult(
-                    source=src,
-                    sink=snk,
-                    critical_delay=max(times) if times else None,
-                    path_count=counts[snk],
-                )
-            )
-    return results
-
-
-def _batch_by_cone(
-    graph: nx.MultiDiGraph,
-    *,
-    sources: list[str],
-    sinks: list[str],
-    transitions: tuple[Transition, ...],
-    corner: Corner,
-) -> list[EndpointResult]:
-    """One longest-path pass per pair and transition over the pair's cone.
-
-    A graph with a loop has no topological order, but the cone of a pair
-    whose paths avoid the loop does.
-    """
-    results: list[EndpointResult] = []
-    for src in sources:
-        downstream = nx.descendants(graph, src)
-        for snk in sinks:
-            if snk == src or snk not in downstream:
-                continue
-            cone = graph.subgraph(
-                (downstream | {src}) & (nx.ancestors(graph, snk) | {snk})
-            )
-            if not nx.is_directed_acyclic_graph(cone):
-                raise TimingLoopError(cycle=_cycle(cone), source=src, sink=snk)
-            order = list(nx.topological_sort(cone))
-            arrivals = [
-                _arrivals(
-                    graph,
-                    seeds={src: Decimal(0)},
-                    order=order,
-                    transition=t,
-                    corner=corner,
-                )
-                for t in transitions
-            ]
-            times = [a[snk][0] for a in arrivals if snk in a]
-            results.append(
-                EndpointResult(
-                    source=src,
-                    sink=snk,
-                    critical_delay=max(times) if times else None,
-                    path_count=_path_counts(graph, source=src, order=order)[snk],
-                )
-            )
-    return results
 
 
 def batch_endpoint_analysis(
@@ -638,33 +540,14 @@ def batch_endpoint_analysis(
     >>> results[0].critical_delay
     Decimal('4.5')
     """
-    transitions = _transitions(edge)
-    g = graph.graph
-    if sources is None:
-        sources = sorted(graph.startpoints())
-        _require_path_ends(g, sources)
-    if sinks is None:
-        sinks = sorted(graph.endpoints())
-        _require_path_ends(g, sinks)
-    for node in (*sources, *sinks):
-        _require_node(g, node)
-
-    if nx.is_directed_acyclic_graph(g):
-        results = _batch_longest(
-            g, sources=sources, sinks=sinks, transitions=transitions, corner=corner
+    return [
+        EndpointResult(
+            source=source, sink=sink, critical_delay=critical_delay, path_count=count
         )
-    else:
-        results = _batch_by_cone(
-            g, sources=sources, sinks=sinks, transitions=transitions, corner=corner
+        for source, sink, critical_delay, count in _rust(graph).endpoint_pairs(
+            sources=sources, sinks=sinks, corner=corner, edge=edge
         )
-
-    def _sort_key(r: EndpointResult) -> tuple[int, Decimal]:
-        if r.critical_delay is None:
-            return (1, Decimal(0))
-        return (0, -r.critical_delay)
-
-    results.sort(key=_sort_key)
-    return results
+    ]
 
 
 def decompose_delay(total: DelayValues, known: DelayValues) -> DelayValues:
@@ -677,16 +560,18 @@ class PinArrivals:
     """The latest or earliest arrival at each pin the seeds reach.
 
     *times* is in the SDF's time unit, and *transitions* names the transition
-    that gives each one; {meth}`path` returns the arcs behind it.
+    that gives each one; {meth}`path` returns the arcs behind it.  *order* holds
+    the seeds and every pin downstream of them in topological order.
     """
 
     times: dict[str, Decimal]
     transitions: dict[str, Transition]
-    _passes: dict[Transition, _Arrivals]
+    order: tuple[str, ...]
+    _arrivals: _native.Arrivals = field(compare=False, repr=False)
 
     def path(self, pin: str) -> list[TimingEdge]:
         """Return the arcs from a seed to *pin* that give its arrival."""
-        return _backtrack(self._passes[self.transitions[pin]], pin)
+        return self._arrivals.path(pin)
 
 
 def _pin_arrivals(
@@ -697,13 +582,14 @@ def _pin_arrivals(
     edge: EdgeSelect,
     slowest: bool,
 ) -> PinArrivals:
-    extremes, passes = _seeded_extremes(
-        graph.graph, seeds, corner=corner, edge=edge, slowest=slowest
+    arrivals = _rust(graph).arrivals(
+        list(seeds.items()), corner=corner, edge=edge, slowest=slowest
     )
     return PinArrivals(
-        times={pin: time for pin, (time, _) in extremes.items()},
-        transitions={pin: transition for pin, (_, transition) in extremes.items()},
-        _passes=passes,
+        times=arrivals.times(),
+        transitions=arrivals.transitions(),
+        order=arrivals.order(),
+        _arrivals=arrivals,
     )
 
 

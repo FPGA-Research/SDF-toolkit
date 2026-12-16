@@ -1,12 +1,28 @@
 # SDF Timing Toolkit
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 A Python library and CLI to parse, analyse and transform Standard Delay Format
-(SDF) timing annotation files. It uses a [Lark](https://github.com/lark-parser/lark)
-parser, [NetworkX](https://networkx.org/) timing graphs and a
-[Typer](https://typer.tiangolo.com/) CLI.
+(SDF) timing annotation files, with a Rust core.
+
+The SDF object model, the parser, the writer and the timing graph live in
+`sdf`, a Rust crate with no Python dependency, so a Rust project links it
+directly.
+[LALRPOP](https://github.com/lalrpop/lalrpop)
+generates its LALR(1) parser. The Python package `sdf_toolkit` is the front
+end. A PyO3 extension module, `sdf_toolkit._native`, exposes the Rust model as
+Python classes: every entry, the header and the file are Rust classes, and the
+numbers come back as exact `Decimal` values. The entries and the header are
+frozen, so `entry.replace(field=value)` gives a changed copy and runs the
+constructor checks again. A non-finite number (`NaN`, `Infinity`) raises
+`SDFModelError`. The package ships its type stub and `py.typed`.
+Rust also builds the timing graph and runs its path and arrival searches.
+`TimingGraph.graph` is a frozen [NetworkX](https://networkx.org/) copy, built
+on first access, and `TimingGraph.from_arcs` takes arcs from another source.
+Reports, transformation and Verilog annotation are Python, and the CLI is
+[Typer](https://typer.tiangolo.com/).
 
 This is an independent rewrite inspired by
 [f4pga-sdf-timing](https://github.com/chipsalliance/f4pga-sdf-timing). It is
@@ -18,11 +34,57 @@ not an official F4PGA or CHIPS Alliance project.
 uv pip install sdf-toolkit
 ```
 
-The toolkit needs Python 3.12 or later. Its runtime dependencies are Lark,
-Typer, Rich, NetworkX and the graphviz package. The `annotate`, `annotate-transport`
+The toolkit needs Python 3.12 or later. PyPI has abi3 wheels for Linux, macOS
+and Windows, so an install needs no Rust toolchain. A build from source, the
+sdist included, needs a stable Rust toolchain for the 2024 edition. The Python
+runtime dependencies are Typer, Rich, NetworkX and the graphviz package. The `annotate`, `annotate-transport`
 and `port-to-interconnect` commands and the `annotate_verilog` and
 `annotate_transport` functions need [Yosys](https://yosyshq.net/yosys/) on
 `PATH`.
+
+## Rust crate
+
+The `sdf` crate in `crates/sdf` holds the object model, the builder, the
+parser and the writer. It is not on crates.io; depend on it from Git:
+
+```toml
+[dependencies]
+sdf = { git = "https://github.com/KelvinChung2000/sdf-toolkit" }
+```
+
+Numbers are `sdf::Number`, an exact decimal that keeps the digits and the
+scale of the source text, as Python's `Decimal` does. Constructors of entries
+with an IEEE 1497 rule, such as `DelayValues::of` and `NoChange::new`, return
+`ModelError` when the rule fails. `emit_sdf` writes the same text as the Python
+`emit_sdf`.
+
+```rust
+use sdf::{
+    CellTypeCase, DelayMode, DelayValues, Header, Iopath, Number, PortSpec, SdfBuilder, TimeUnit, Timescale,
+    TimescaleValue, Values, emit_sdf,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut builder = SdfBuilder::new();
+    builder.set_header(Header {
+        sdfversion: Some("3.0".into()),
+        design: Some("top".into()),
+        timescale: Some(Timescale { value: TimescaleValue::One, unit: TimeUnit::Ps }),
+        ..Header::default()
+    });
+    let delay = Values { min: Some("12".parse::<Number>()?), typ: None, max: Some("15".parse::<Number>()?) };
+    builder.add_cell("BUF", "u0").add(Iopath {
+        mode: DelayMode::Absolute,
+        delay: DelayValues::of([delay])?,
+        cond: None,
+        input: PortSpec::plain("A"),
+        output: PortSpec::plain("Y"),
+        retain: vec![],
+    });
+    print!("{}", emit_sdf(&builder.build(), CellTypeCase::AsWritten));
+    Ok(())
+}
+```
 
 ## SDF support
 
@@ -227,12 +289,6 @@ for cell_type, instances in sdf.cells.items():
 # Emit back to SDF; the header's TIMESCALE is written as parsed
 sdf_text = emit(sdf)
 ```
-
-From 4 million characters up, `parse` splits the file at cell boundaries and
-parses the chunks in worker processes. Pass `workers=1` to keep the parse in
-the calling process, or a count to fix it. A daemonic process, which may not
-have children, and a platform without the fork start method always parse
-serially.
 
 ### Timing graph and path analysis
 
@@ -567,8 +623,14 @@ found = graph.lightest_path("in0", "top/lc0/mux/X", weight)
 
 ```
 sdf-toolkit/
+├── Cargo.toml                # Cargo workspace of the two crates
+├── crates/
+│   ├── sdf/                  # Rust core: object model, parser, writer, timing graph
+│   └── sdf-python/           # PyO3 extension module sdf_toolkit._native
+├── scripts/entry_stub.py    # Generates the entry classes of _native.pyi
 ├── src/sdf_toolkit/
 │   ├── __init__.py           # Public API re-exported from every subpackage
+│   ├── _native.pyi           # Type stub of the extension module
 │   ├── __main__.py           # python -m sdf_toolkit entry point
 │   ├── cli.py                # Typer CLI commands
 │   ├── errors.py             # SDFToolkitError, base of every input data error
@@ -599,17 +661,13 @@ sdf-toolkit/
 │   │   ├── sdfparse.py      # parse() and emit() entry points
 │   │   ├── specify.py       # SDF entries to IEEE 1364 specify items
 │   │   ├── transport.py     # Per-sink transport delay annotation
-│   │   ├── writer.py        # SDF emission
+│   │   ├── writer.py        # emit_sdf, a typed call into the Rust writer
 │   │   └── yosys.py         # Typed Yosys JSON netlist and the Yosys runner
-│   ├── parser/               # Lark parser
+│   ├── parser/               # Front end of the Rust parser
 │   │   ├── __init__.py      # Package exports
-│   │   ├── chunking.py      # Split a file into CELL blocks for parallel parsing
 │   │   ├── errors.py        # SDFParseError for text the grammar rejects
-│   │   ├── grammar.py       # Grammar loading
-│   │   ├── parser.py        # Serial and parallel parse drivers
-│   │   ├── sdf.lark         # SDF grammar
-│   │   ├── standard.py      # SDFStandard and the options of one parse
-│   │   └── transformers.py  # Lark tree -> Python objects
+│   │   ├── parser.py        # parse_sdf and parse_sdf_file over the Rust parser
+│   │   └── standard.py      # SDFStandard, the standard a parse holds a file to
 │   └── transform/            # Transformations
 │       ├── __init__.py      # Package exports
 │       ├── interconnect.py  # PORT to INTERCONNECT conversion (uses Yosys)
@@ -624,16 +682,25 @@ sdf-toolkit/
 ```bash
 git clone https://github.com/KelvinChung2000/sdf-toolkit.git
 cd sdf-toolkit
-uv sync --extra docs
+uv sync --extra docs                               # builds the extension module with maturin
 
 uv run pytest                                      # tests and doctests
+cargo test -p sdf                                  # Rust tests of the core crate
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+uv run python scripts/entry_stub.py                # after a change to an entry! block
 uv run pytest --cov=sdf_toolkit --cov-report=html  # with coverage
-uv run ruff check --fix src/ tests/
-uv run ruff format src/ tests/
+uv run ruff check --fix scripts/ src/ tests/
+uv run ruff format scripts/ src/ tests/
 uv run make -C docs html                           # Sphinx HTML in docs/_build/html
 ```
 
-The pre-commit hooks in `.pre-commit-config.yaml` run Ruff and ty.
+`uv sync` and `uv run` rebuild the extension module when a Rust source
+changes, through the `tool.uv.cache-keys` list in `pyproject.toml`.
+`cargo build --workspace` and `cargo test --workspace` fail to link
+`sdf-python`, since only maturin enables the `extension-module` feature, so the
+Rust tests run per crate. The pre-commit hooks in `.pre-commit-config.yaml` run
+Ruff and ty.
 
 ## License
 

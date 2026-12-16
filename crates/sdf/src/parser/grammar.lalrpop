@@ -1,0 +1,272 @@
+use crate::entries::{Cond, CondPairCheck, CondPairKind, ConstraintPath, Device, EdgeEnv, EdgeEnvKind, Entry, Interconnect, Iopath, LimitCheck, LimitCheckKind, NoChange, OnePortCheck, OnePortKind, PathSetConstraint, PathSetKind, PeriodConstraint, PortDelay, PortSpec, PulseKind, Retain, Skew, SkewConstraint, Slack, TimingPortSpec, Waveform, WaveformEdge};
+use crate::enums::{DelayMode, Divider, EdgeType};
+use crate::file::{Header, SdfFile};
+use crate::number::Number;
+use crate::values::{DelayValues, Delval, PulseLimits, Values};
+use super::ParseOptions;
+use super::lower::{self, CellBlock, EqPart, Equation, Failure, Item};
+
+grammar<'options>(options: &'options ParseOptions);
+
+extern {
+    type Error = Failure;
+}
+
+match {
+    r"[ \t\f\r\n]+" => { },
+    r"//[^\n]*" => { },
+    r"/\*[^*]*\*+([^/*][^*]*\*+)*/" => { },
+    r#""([^"\\]|\\(.|\n))*""# => "QSTRING",
+    r"[01]?'[bB][01]" => "SCALARCONSTANT",
+    r"[+-][01]'[bB][01]" => "SignedScalar",
+    r"~\^|\^~" => "~^",
+    r"01|10" => "EdgeNum",
+    r"0z|1z" => "EdgeNumWord",
+    r"z0|z1" => "EdgeWord",
+    _
+} else {
+    r"([0-9]+\.?[0-9]*|\.[0-9]+)([eE][0-9]+)?" => "UNum",
+    r"([0-9]+\.?[0-9]*|\.[0-9]+)[eE][+-][0-9]+" => "ExpNum",
+    r"[+-]([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?" => "SignedNum",
+} else {
+    r"\.?[0-9](/*([A-Za-z0-9_.$\[\]]|\[[0-9]+:[0-9]+\]|\\[^\s\x1c-\x1f]))*" => "NumWord",
+} else {
+    r"(/*([A-Za-z0-9_.$\[\]]|\[[0-9]+:[0-9]+\]|\\[^\s\x1c-\x1f]))+" => "Word",
+} else {
+    r"(.|\n)" => "Invalid",
+}
+
+pub SdfFile: SdfFile = {
+    "(" "DELAYFILE" <items:SdfItem*> ")" => lower::assemble(items),
+};
+
+SdfItem: Item = {
+    HeaderItem => Item::Header(<>),
+    Cell => Item::Cell(<>),
+    "(" "INCLUDE" <at:@L> <path:QString> ")" =>? Ok(lower::include(at, path)?),
+};
+
+HeaderItem: Header = {
+    "(" "SDFVERSION" <at:@L> <q:QString> ")" =>? Ok(lower::sdf_version(options, at, q)?),
+    "(" "DESIGN" <q:QString?> ")" => Header { design: Some(q.unwrap_or_default()), ..Header::default() },
+    "(" "DATE" <q:QString?> ")" => Header { date: Some(q.unwrap_or_default()), ..Header::default() },
+    "(" "VENDOR" <q:QString?> ")" => Header { vendor: Some(q.unwrap_or_default()), ..Header::default() },
+    "(" "PROGRAM" <q:QString?> ")" => Header { program: Some(q.unwrap_or_default()), ..Header::default() },
+    "(" "VERSION" <q:QString?> ")" => Header { version: Some(q.unwrap_or_default()), ..Header::default() },
+    "(" "PROCESS" <q:QString?> ")" => Header { process: Some(q.unwrap_or_default()), ..Header::default() },
+    "(" "VOLTAGE" <v:HeaderValue> ")" => Header { voltage: Some(lower::triple_text(&v)), ..Header::default() },
+    "(" "TEMPERATURE" <v:HeaderValue> ")" => Header { temperature: Some(lower::triple_text(&v)), ..Header::default() },
+    "(" "DIVIDER" "." ")" => Header { divider: Some(Divider::Dot), ..Header::default() },
+    "(" "DIVIDER" "/" ")" => Header { divider: Some(Divider::Slash), ..Header::default() },
+    "(" "TIMESCALE" <n:FloatText> <at:@L> <unit:Ident> ")" =>? Ok(lower::timescale(options, n, at, unit)?),
+    "(" "TIMESCALE" <at:@L> <text:"NumWord"> ")" =>? Ok(lower::joined_timescale(options, at, text)?),
+};
+
+QString: String = <at:@L> <quoted:"QSTRING"> =>? Ok(lower::qstring(options, at, quoted)?);
+
+HeaderValue: Values = { Triple, Rvalue };
+
+Cell: CellBlock = "(" "CELL" <celltype:CellType> <instance:Instance> <specs:TimingSpec*> ")" => CellBlock {
+    celltype,
+    instance: instance.unwrap_or_default(),
+    entries: specs.into_iter().flatten().collect(),
+};
+
+CellType: String = "(" "CELLTYPE" <QString> ")";
+
+Instance: Option<String> = "(" "INSTANCE" <name:InstanceName?> ")" => name.map(str::to_owned);
+
+InstanceName: &'input str = { Ident, "*" };
+
+TimingSpec: Vec<Entry> = {
+    "(" "TIMINGCHECK" <TCheck+> ")",
+    "(" "DELAY" <d:DelType+> ")" => d.into_iter().flatten().collect(),
+    "(" "TIMINGENV" <TeDef+> ")",
+    "(" <at:@L> "LABEL" <blocks:LabelType+> ")" =>? Ok(lower::label(options, at, blocks)?),
+    "(" "INCLUDE" <at:@L> <path:QString> ")" =>? Ok(lower::include(at, path)?),
+};
+
+DelType: Vec<Entry> = {
+    "(" "ABSOLUTE" <defs:DelayDef+> ")" => lower::finalise(defs, DelayMode::Absolute),
+    "(" "INCREMENT" <defs:DelayDef+> ")" => lower::finalise(defs, DelayMode::Increment),
+    "(" "PATHPULSE" <b:PulseBody> ")" =>? Ok(vec![lower::path_pulse(PulseKind::Time, b)?]),
+    "(" "PATHPULSEPERCENT" <b:PulseBody> ")" =>? Ok(vec![lower::path_pulse(PulseKind::Percent, b)?]),
+};
+
+PulseBody: lower::PulseBody<'input> = <path:(Ident Ident)?> <reject:ParenRvalue> <error:ParenRvalue?> => (path, reject, error);
+
+DelayDef: Vec<Entry> = {
+    PlainDelay => vec![<>],
+    "(" <at:@L> "COND" <name:QString?> <eq:Equation> <items:PlainDelay+> ")" =>? Ok(lower::cond_delay(options, at, name, eq, items)?),
+    "(" <at:@L> "CONDELSE" <items:PlainDelay+> ")" =>? Ok(lower::condelse_delay(options, at, items)?),
+};
+
+PlainDelay: Entry = {
+    "(" "IOPATH" <source:PortSpecA> <output:IdentNF> <retain:Retain*> <delay:DelvalList> ")" => Entry::Iopath(Iopath { mode: DelayMode::Absolute, delay, cond: None, input: source, output: PortSpec::plain(output), retain }),
+    "(" "PORT" <port:Ident> <delay:DelvalList> ")" => Entry::Port(PortDelay { mode: DelayMode::Absolute, delay, cond: None, port: PortSpec::plain(port) }),
+    "(" "INTERCONNECT" <source:Ident> <load:Ident> <delay:DelvalList> ")" => Entry::Interconnect(Interconnect { mode: DelayMode::Absolute, delay, cond: None, source: PortSpec::plain(source), load: PortSpec::plain(load) }),
+    "(" "DEVICE" <output:IdentNF?> <delay:DelvalList> ")" => Entry::Device(Device { mode: DelayMode::Absolute, delay, cond: None, output: output.map(PortSpec::plain) }),
+    "(" <at:@L> "NETDELAY" <net:Ident> <delay:DelvalList> ")" =>? Ok(lower::netdelay(options, at, net, delay)?),
+};
+
+Retain: Retain = "(" <at:@L> "RETAIN" <d:Delval+> ")" =>? Ok(lower::retain(options, at, d)?);
+
+DelvalList: DelayValues = <d:Delval+> =>? Ok(lower::delay_values(d)?);
+
+Delval: Delval = {
+    Rvalue => Delval::from(<>),
+    "(" <value:ParenRvalue> <reject:ParenRvalue> ")" => Delval { value, limits: Some(PulseLimits { reject, error: None }) },
+    "(" <value:ParenRvalue> <reject:ParenRvalue> <error:ParenRvalue> ")" => Delval { value, limits: Some(PulseLimits { reject, error: Some(error) }) },
+};
+
+Rvalue: Values = { Float => Values::uniform(<>), ParenRvalue };
+
+ParenRvalue: Values = {
+    "(" <Float> ")" => Values::uniform(<>),
+    "(" <Triple> ")",
+    "(" ")" => Values::default(),
+};
+
+Triple: Values = {
+    <min:Float> ":" <typ:Float?> ":" <max:Float?> => Values { min: Some(min), typ, max },
+    ":" <typ:Float> ":" <max:Float?> => Values { min: None, typ: Some(typ), max },
+    ":" ":" <max:Float> => Values { min: None, typ: None, max: Some(max) },
+};
+
+FloatText: &'input str = { "UNum", "ExpNum", "SignedNum", "EdgeNum" };
+
+Float: Number = FloatText => lower::number(<>);
+
+Equation: Equation = <first:EqTerm> <rest:EqRest*> => Equation::of(first.into_iter().chain(rest.into_iter().flatten()).collect());
+
+EqRest: Vec<EqPart<'input>> = {
+    <op:EqBinOp> <term:EqTerm> => [EqPart::Token(op)].into_iter().chain(term).collect(),
+    <signed:SignedOperand> => vec![EqPart::Token(&signed[..1]), EqPart::Token(&signed[1..])],
+};
+
+SignedOperand: &'input str = { "SignedNum", "SignedScalar" };
+
+EqTerm: Vec<EqPart<'input>> = <ops:EqUnaryOp*> <atom:EqAtom> => {
+    let mut parts: Vec<EqPart> = ops.into_iter().map(EqPart::Token).collect();
+    parts.push(atom);
+    parts
+};
+
+EqAtom: EqPart<'input> = {
+    Ident => EqPart::Token(<>),
+    "ExpNum" => EqPart::Token(<>),
+    "SignedNum" => EqPart::Token(<>),
+    "SCALARCONSTANT" => EqPart::Token(<>),
+    "(" <Equation> ")" => EqPart::Group(<>.text()),
+};
+
+EqUnaryOp: &'input str = { "+", "-", "!", "~", "&", "~&", "|", "~|", "^", "~^" };
+
+EqBinOp: &'input str = {
+    "+", "-", "*", "/", "%", "&&", "&", "||", "|", "^",
+    "~^", "==", "!=", "===", "!==", "<<", ">>", ">", "<", ">=", "<=",
+};
+
+Ident: &'input str = { PortAfterCond, "/" };
+
+PortAfterCond: &'input str = { IdentNoSlash, "UNum", "EdgeNum", "NumWord", "EdgeNumWord" };
+
+IdentNF: &'input str = { IdentNoSlash, "/" };
+
+IdentNoSlash: &'input str = {
+    "Word", "EdgeWord", ".",
+    "PATHPULSEPERCENT", "PERIODCONSTRAINT", "PATHCONSTRAINT", "SKEWCONSTRAINT", "BIDIRECTSKEW", "INTERCONNECT",
+    "TEMPERATURE", "TIMINGCHECK", "SDFVERSION", "DELAYFILE", "DEPARTURE", "EXCEPTION", "INCREMENT", "PATHPULSE",
+    "SETUPHOLD", "TIMESCALE", "TIMINGENV", "ABSOLUTE", "CELLTYPE", "INSTANCE", "NETDELAY", "NOCHANGE", "RECOVERY",
+    "WAVEFORM", "ARRIVAL", "DIVIDER", "INCLUDE", "negedge", "posedge", "PROCESS", "PROGRAM", "REMOVAL", "VERSION",
+    "VOLTAGE", "DESIGN", "DEVICE", "IOPATH", "PERIOD", "RECREM", "RETAIN", "VENDOR", "CCOND", "DELAY", "LABEL",
+    "SCOND", "SETUP", "SLACK", "WIDTH", "CELL", "DATE", "DIFF", "HOLD", "NAME", "PORT", "SKEW", "SUM", "COND",
+    "CONDELSE",
+};
+
+EdgeNF: EdgeType = { "posedge" => EdgeType::Posedge, "negedge" => EdgeType::Negedge, "EdgeWord" => lower::edge(<>) };
+
+Edge: EdgeType = { EdgeNF, "EdgeNum" => lower::edge(<>), "EdgeNumWord" => lower::edge(<>) };
+
+PortEdge: PortSpec = "(" <edge:Edge> <port:Ident> ")" => PortSpec { port: port.to_owned(), edge: Some(edge) };
+
+PortEdgeNF: PortSpec = "(" <edge:EdgeNF> <port:Ident> ")" => PortSpec { port: port.to_owned(), edge: Some(edge) };
+
+PortSpecA: PortSpec = { Ident => PortSpec::plain(<>), PortEdge };
+
+PortSpecB: PortSpec = { IdentNF => PortSpec::plain(<>), PortEdge };
+
+PortSpecC: PortSpec = { IdentNF => PortSpec::plain(<>), PortEdgeNF };
+
+PortSpecD: PortSpec = { PortAfterCond => PortSpec::plain(<>), PortEdge };
+
+TimingPortA: TimingPortSpec = { PortSpecA => lower::timing_port(<>, None), CondPort };
+
+TimingPortB: TimingPortSpec = { PortSpecB => lower::timing_port(<>, None), CondPort };
+
+CondPort: TimingPortSpec = "(" "COND" <name:QString?> <eq:Equation> <port:PortSpecD> ")" => lower::timing_port(port, Some(lower::cond(name, eq)));
+
+LimitCheckKind: LimitCheckKind = {
+    "SETUP" => LimitCheckKind::Setup,
+    "HOLD" => LimitCheckKind::Hold,
+    "RECOVERY" => LimitCheckKind::Recovery,
+    "REMOVAL" => LimitCheckKind::Removal,
+};
+
+OnePortKind: OnePortKind = { "WIDTH" => OnePortKind::Width, "PERIOD" => OnePortKind::Period };
+
+CondPairKind: CondPairKind = { "SETUPHOLD" => CondPairKind::SetupHold, "RECREM" => CondPairKind::Recrem };
+
+TCheck: Entry = {
+    "(" <kind:LimitCheckKind> <data:TimingPortA> <reference:TimingPortB> <limit:Rvalue> ")" => Entry::LimitCheck(LimitCheck { kind, data, reference, limit }),
+    "(" <kind:OnePortKind> <port:TimingPortA> <limit:Rvalue> ")" =>? Ok(lower::checked(OnePortCheck::new(kind, port, limit))?),
+    "(" <kind:CondPairKind> <data:TimingPortA> <reference:TimingPortB> <first:Rvalue> <second:Rvalue> <scond:SCond?> <ccond:CCond?> ")" =>? Ok(lower::checked(CondPairCheck::new(kind, data, reference, first, second, scond, ccond))?),
+    "(" "SKEW" <stamp:TimingPortA> <check:TimingPortB> <limit:Rvalue> ")" => Entry::Skew(Skew { stamp, check, limit }),
+    "(" <at:@L> "BIDIRECTSKEW" <first:TimingPortA> <second:TimingPortB> <a:Rvalue> <b:Rvalue> ")" =>? Ok(lower::bidirectskew(options, at, (first, second), (a, b))?),
+    "(" "NOCHANGE" <control:TimingPortA> <data:TimingPortB> <setup:Rvalue> <hold:Rvalue> ")" =>? Ok(lower::checked(NoChange::new(control, data, setup, hold))?),
+};
+
+SCond: Cond = "(" "SCOND" <name:QString?> <eq:Equation> ")" => lower::cond(name, eq);
+
+CCond: Cond = "(" "CCOND" <name:QString?> <eq:Equation> ")" => lower::cond(name, eq);
+
+TeDef: Entry = {
+    "(" "PATHCONSTRAINT" <name:ConstraintName?> <first:PortSpecA> <second:PortSpecB> <rest:PortSpecC*> <rise:Rvalue> <fall:Rvalue> ")" =>? {
+        let ports = [first, second].into_iter().chain(rest).collect();
+        Ok(lower::path_constraint(name, ports, rise, fall)?)
+    },
+    "(" "SUM" <first:CPath> <second:CPath> <rest:CPathNF*> <rise:Rvalue> <fall:Rvalue?> ")" =>? {
+        let paths = [first, second].into_iter().chain(rest).collect();
+        Ok(lower::checked(PathSetConstraint::new(PathSetKind::Sum, paths, rise, fall))?)
+    },
+    "(" "DIFF" <first:CPath> <second:CPath> <rise:Rvalue> <fall:Rvalue?> ")" =>? Ok(lower::checked(PathSetConstraint::new(PathSetKind::Diff, vec![first, second], rise, fall))?),
+    "(" "PERIODCONSTRAINT" <port:Ident> <limit:Rvalue> <exception:Exception?> ")" =>? Ok(lower::checked(PeriodConstraint::new(port.to_owned(), limit, exception.unwrap_or_default()))?),
+    "(" "SKEWCONSTRAINT" <port:PortSpecA> <limit:Rvalue> ")" =>? Ok(lower::checked(SkewConstraint::new(port, limit))?),
+    "(" <kind:EdgeEnvKind> <port:Ident> <times:Rvalue4> ")" =>? Ok(lower::checked(EdgeEnv::new(kind, port.to_owned(), times, None))?),
+    "(" <kind:EdgeEnvKind> <reference:PortEdge> <port:IdentNF> <times:Rvalue4> ")" =>? Ok(lower::checked(EdgeEnv::new(kind, port.to_owned(), times, Some(reference)))?),
+    "(" "SLACK" <port:Ident> <times:Rvalue4> <period:Float?> ")" =>? Ok(lower::checked(Slack::new(port.to_owned(), times, period))?),
+    "(" "WAVEFORM" <port:Ident> <period:Float> <edges:WaveEdge+> ")" =>? Ok(lower::checked(Waveform::new(port.to_owned(), period, edges))?),
+};
+
+EdgeEnvKind: EdgeEnvKind = { "ARRIVAL" => EdgeEnvKind::Arrival, "DEPARTURE" => EdgeEnvKind::Departure };
+
+Rvalue4: lower::Times = <a:Rvalue> <b:Rvalue> <c:Rvalue> <d:Rvalue> => [a, b, c, d];
+
+ConstraintName: String = "(" "NAME" <q:QString?> ")" => q.unwrap_or_default();
+
+CPath: ConstraintPath = "(" <start:Ident> <end:Ident> ")" => lower::constraint_path(start, end);
+
+CPathNF: ConstraintPath = "(" <start:IdentNF> <end:Ident> ")" => lower::constraint_path(start, end);
+
+Exception: Vec<String> = "(" "EXCEPTION" <instances:Instance+> ")" => instances.into_iter().map(Option::unwrap_or_default).collect();
+
+WaveEdge: WaveformEdge = "(" <edge:PosNeg> <first:Float> <second:Float?> ")" =>? Ok(lower::wave_edge(edge, first, second)?);
+
+PosNeg: EdgeType = { "posedge" => EdgeType::Posedge, "negedge" => EdgeType::Negedge };
+
+LabelType: Vec<Entry> = {
+    "(" "ABSOLUTE" <defs:LabelDef+> ")" => lower::labels(defs, DelayMode::Absolute),
+    "(" "INCREMENT" <defs:LabelDef+> ")" => lower::labels(defs, DelayMode::Increment),
+};
+
+LabelDef: (String, DelayValues) = "(" <name:Ident> <delay:DelvalList> ")" => (name.to_owned(), delay);
