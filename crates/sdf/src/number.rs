@@ -121,6 +121,17 @@ impl From<BigDecimal> for Number {
     }
 }
 
+macro_rules! from_integer {
+    ($($integer:ty),*) => {
+        $(impl From<$integer> for Number {
+            fn from(value: $integer) -> Self {
+                Self::from(BigDecimal::from(value))
+            }
+        })*
+    };
+}
+from_integer!(i32, i64, u32, u64);
+
 impl FromStr for Number {
     type Err = bigdecimal::ParseBigDecimalError;
 

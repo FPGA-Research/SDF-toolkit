@@ -28,6 +28,17 @@ pub fn sdf_escape(name: &str) -> String {
     escaped
 }
 
+/// Escape the bare port *name*, keeping a trailing `[n]` as the bit-select of an SDF port.
+pub fn sdf_escape_port(name: &str) -> String {
+    let bit_select = name.strip_suffix(']').and_then(|name| name.rsplit_once('['));
+    match bit_select {
+        Some((port, bit)) if !port.is_empty() && !bit.is_empty() && bit.bytes().all(|b| b.is_ascii_digit()) => {
+            format!("{}[{bit}]", sdf_escape(port))
+        }
+        _ => sdf_escape(name),
+    }
+}
+
 pub fn split_path(path: &str, divider: Divider) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut escaped = false;

@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timescale: Some(Timescale { value: TimescaleValue::One, unit: TimeUnit::Ps }),
         ..Header::default()
     });
-    let delay = Values { min: Some("12".parse::<Number>()?), typ: None, max: Some("15".parse::<Number>()?) };
+    let delay = Values { min: Some(Number::from(12)), typ: None, max: Some(Number::from(15)) };
     builder.add_cell("BUF", "u0").add(Iopath {
         mode: DelayMode::Absolute,
         delay: DelayValues::of([delay])?,

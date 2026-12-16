@@ -11,6 +11,15 @@ fn equality_follows_python_decimal(#[case] left: &str, #[case] right: &str) {
 }
 
 #[rstest]
+#[case(Number::from(120_i32), "120")]
+#[case(Number::from(-7_i64), "-7")]
+#[case(Number::from(0_u32), "0")]
+#[case(Number::from(u64::MAX), "18446744073709551615")]
+fn an_integer_converts_exactly(#[case] number: Number, #[case] expected: &str) {
+    assert_eq!(decimal_str(&number), expected);
+}
+
+#[rstest]
 #[case("0.050", "0.05")]
 #[case("3", "3.0")]
 #[case("1E-5", "1e-05")]

@@ -1,6 +1,6 @@
 use rstest::rstest;
 use sdf::Divider;
-use sdf::identifiers::{sdf_escape, sdf_unescape, split_path};
+use sdf::identifiers::{sdf_escape, sdf_escape_port, sdf_unescape, split_path};
 
 #[rstest]
 #[case(r"u_inv\[0\]/A", "u_inv[0]/A")]
@@ -23,6 +23,19 @@ fn unescape_rejects_a_trailing_backslash() {
 #[case("é", r"\é")]
 fn escape_marks_every_special_character(#[case] name: &str, #[case] expected: &str) {
     assert_eq!(sdf_escape(name), expected);
+}
+
+#[rstest]
+#[case("I[3]", "I[3]")]
+#[case("a.b[12]", r"a\.b[12]")]
+#[case("mem[1][2]", r"mem\[1\][2]")]
+#[case("Q", "Q")]
+#[case("d[3:0]", r"d\[3\:0\]")]
+#[case("d[]", r"d\[\]")]
+#[case("d[x]", r"d\[x\]")]
+#[case("[3]", r"\[3\]")]
+fn escape_port_keeps_a_trailing_bit_select(#[case] name: &str, #[case] expected: &str) {
+    assert_eq!(sdf_escape_port(name), expected);
 }
 
 #[rstest]
