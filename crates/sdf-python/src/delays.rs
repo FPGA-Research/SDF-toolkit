@@ -1,5 +1,4 @@
 use crate::enums::Member;
-use crate::errors::model_error;
 use crate::model::{ToPy, Unwrap, new_object};
 use crate::values::{PyDelayValues, PyValues, call_on_decimal};
 use pyo3::prelude::*;
@@ -190,44 +189,21 @@ model! {
     }
 }
 
-model! {
+entry! {
     /// An ``IOPATH`` delay from an input port to an output port.
     ///
     /// *retain* holds the ``RETAIN`` entries in file order.
-    struct PyIopath(Iopath) as "Iopath" in "sdf_toolkit.core.delays";
-    fields(e) {
-        mode: &e.mode,
-        delay: &e.delay,
-        cond: &e.cond,
-        input: &e.input,
-        output: &e.output,
-        retain: &e.retain,
-    }
-    entry(Iopath, pins);
+    struct PyIopath(Iopath) as "Iopath" in "sdf_toolkit.core.delays", Iopath, pins;
     {
-        #[new]
-        #[pyo3(
-            signature = (*, mode, delay, cond = None, input, output, retain = Vec::new()),
-            text_signature = "(*, mode, delay, cond=None, input, output, retain=())"
-        )]
-        fn new(
-            mode: Member<DelayMode>,
-            delay: PyDelayValues,
-            cond: Option<CondArg>,
-            input: PyPortSpec,
-            output: PyPortSpec,
-            retain: Vec<PyRetain>,
-        ) -> Self {
-            Self(Iopath {
-                mode: mode.0,
-                delay: delay.0,
-                cond: cond.unwrap_py(),
-                input: input.0,
-                output: output.0,
-                retain: retain.unwrap_py(),
-            })
-        }
+        mode: Member<DelayMode>,
+        delay: PyDelayValues,
+        cond: Option<CondArg> = None,
+        input: PyPortSpec,
+        output: PyPortSpec,
+        retain: Vec<PyRetain> = Vec::new(),
     }
+    text_signature "(*, mode, delay, cond=None, input, output, retain=())"
+    => Ok(Iopath { mode, delay, cond, input, output, retain })
 }
 
 macro_rules! delay_entry {
@@ -236,23 +212,11 @@ macro_rules! delay_entry {
         struct $class:ident($inner:ident) as $name:literal, $etype:ident;
         $($field:ident: $ty:ty),+
     ) => {
-        model! {
+        entry! {
             $(#[doc = $doc])*
-            struct $class($inner) as $name in "sdf_toolkit.core.delays";
-            fields(e) { mode: &e.mode, delay: &e.delay, cond: &e.cond, $($field: &e.$field),+ }
-            entry($etype, pins);
-            {
-                #[new]
-                #[pyo3(signature = (*, mode, delay, cond = None, $($field),+))]
-                fn new(mode: Member<DelayMode>, delay: PyDelayValues, cond: Option<CondArg>, $($field: $ty),+) -> Self {
-                    Self($inner {
-                        mode: mode.0,
-                        delay: delay.0,
-                        cond: cond.unwrap_py(),
-                        $($field: $field.unwrap_py()),+
-                    })
-                }
-            }
+            struct $class($inner) as $name in "sdf_toolkit.core.delays", $etype, pins;
+            { mode: Member<DelayMode>, delay: PyDelayValues, cond: Option<CondArg> = None, $($field: $ty),+ }
+            => Ok($inner { mode, delay, cond, $($field),+ })
         }
     };
 }
@@ -283,20 +247,11 @@ delay_entry! {
 
 macro_rules! path_pulse {
     ($(#[doc = $doc:literal])* struct $class:ident as $name:literal, $kind:ident, $etype:ident;) => {
-        model! {
+        entry! {
             $(#[doc = $doc])*
-            struct $class(PathPulse) as $name in "sdf_toolkit.core.delays";
-            fields(e) { path: &e.path, reject: &e.reject, error: &e.error }
-            entry($etype, pins);
-            {
-                #[new]
-                #[pyo3(signature = (*, path, reject, error = None))]
-                fn new(path: Option<(String, String)>, reject: PyValues, error: Option<PyValues>) -> PyResult<Self> {
-                    PathPulse::new(PulseKind::$kind, path, reject.0, error.unwrap_py())
-                        .map(Self)
-                        .map_err(model_error)
-                }
-            }
+            struct $class(PathPulse) as $name in "sdf_toolkit.core.delays", $etype, pins;
+            { path: Option<(String, String)>, reject: PyValues, error: Option<PyValues> = None }
+            => PathPulse::new(PulseKind::$kind, path, reject, error)
         }
     };
 }

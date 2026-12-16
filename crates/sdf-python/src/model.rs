@@ -92,6 +92,13 @@ impl<T: Unwrap> Unwrap for Vec<T> {
     }
 }
 
+impl<A: Unwrap, B: Unwrap> Unwrap for (A, B) {
+    type Output = (A::Output, B::Output);
+    fn unwrap_py(self) -> Self::Output {
+        (self.0.unwrap_py(), self.1.unwrap_py())
+    }
+}
+
 macro_rules! enum_to_py {
     ($($enum:ty),*) => {
         $(impl ToPy for $enum {
@@ -176,7 +183,7 @@ macro_rules! is_positional {
 
 macro_rules! model {
     (
-        $(#[doc = $doc:literal])*
+        $(#[doc = $doc:expr])*
         struct $class:ident($inner:ty) as $name:literal in $module:literal $(, $positional:ident)?;
         fields($this:pat) { $($field:ident: $get:expr),* $(,)? }
         $(impl $to_py:ident;)?
@@ -276,6 +283,40 @@ macro_rules! model {
             )?
 
             $($methods)*
+        }
+    };
+}
+
+macro_rules! stored {
+    ($entry:ident, $field:ident) => {
+        &$entry.$field
+    };
+    ($entry:ident, $field:ident, $stored:ident) => {
+        &$entry.$stored
+    };
+}
+
+macro_rules! entry {
+    (
+        $(#[doc = $doc:expr])*
+        struct $class:ident($inner:ty) as $name:literal in $module:literal, $etype:ident $(, $pins:ident)?;
+        { $($field:ident: $ty:ty $(as $stored:ident)? $(= $default:ident $(:: $empty:ident ())?)?),* $(,)? }
+        $(text_signature $text:literal)?
+        => $new:expr
+    ) => {
+        model! {
+            $(#[doc = $doc])*
+            struct $class($inner) as $name in $module;
+            fields(entry) { $($field: stored!(entry, $field $(, $stored)?)),* }
+            entry($etype $(, $pins)?);
+            {
+                #[new]
+                #[pyo3(signature = (*, $($field $(= $default $(:: $empty ())?)?),*) $(, text_signature = $text)?)]
+                fn new($($field: $ty),*) -> pyo3::PyResult<Self> {
+                    $(let $field = $crate::model::Unwrap::unwrap_py($field);)*
+                    $new.map(Self).map_err($crate::errors::model_error)
+                }
+            }
         }
     };
 }

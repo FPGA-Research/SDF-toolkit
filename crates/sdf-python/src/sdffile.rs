@@ -9,24 +9,13 @@ use pyo3::{PyTraverseError, PyVisit};
 use sdf::{DelayMode, Divider, Header, Label, Timescale};
 use std::str::FromStr;
 
-model! {
+entry! {
     /// A ``LABEL`` value: the delay a model variable such as a specparam takes.
     ///
     /// *name* is the identifier of the variable, not a port.
-    struct PyLabel(Label) as "Label" in "sdf_toolkit.core.sdffile";
-    fields(e) { name: &e.name, mode: &e.mode, delay: &e.delay }
-    entry(Label);
-    {
-        #[new]
-        #[pyo3(signature = (*, name, mode, delay))]
-        fn new(name: String, mode: Member<DelayMode>, delay: PyDelayValues) -> Self {
-            Self(Label {
-                name,
-                mode: mode.0,
-                delay: delay.0,
-            })
-        }
-    }
+    struct PyLabel(Label) as "Label" in "sdf_toolkit.core.sdffile", Label;
+    { name: String, mode: Member<DelayMode>, delay: PyDelayValues }
+    => Ok(Label { name, mode, delay })
 }
 
 static HEADER_FIELD: PyOnceLock<Py<PyType>> = PyOnceLock::new();

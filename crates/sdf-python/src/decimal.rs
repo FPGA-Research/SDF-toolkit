@@ -1,4 +1,5 @@
 use crate::errors::SDFModelError;
+use crate::model::Unwrap;
 use bigdecimal::BigDecimal;
 use bigdecimal::num_bigint::BigInt;
 use pyo3::exceptions::PyTypeError;
@@ -53,6 +54,23 @@ pub fn to_number(value: &Bound<'_, PyAny>) -> PyResult<Number> {
         "An SDF number is a Decimal, int or float, got {}",
         value.repr()?
     )))
+}
+
+pub struct PyNumber(Number);
+
+impl<'a, 'py> FromPyObject<'a, 'py> for PyNumber {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
+        to_number(&value).map(Self)
+    }
+}
+
+impl Unwrap for PyNumber {
+    type Output = Number;
+    fn unwrap_py(self) -> Number {
+        self.0
+    }
 }
 
 pub fn opt_number(value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<Number>> {
