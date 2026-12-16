@@ -25,7 +25,7 @@ dependencies = [
 sdf-toolkit = "sdf_toolkit.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/KelvinChung2000/sdf-toolkit"
+Homepage = "https://github.com/FPGA-Research/SDF-toolkit"
 
 [project.optional-dependencies]
 docs = ["sphinx", "sphinx-rtd-theme", "myst-parser"]

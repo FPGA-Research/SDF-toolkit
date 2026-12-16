@@ -1,10 +1,17 @@
 [package]
-name = "sdf"
-version = "0.1.0"
+name = "sdf-toolkit"
+version.workspace = true
 description = "Standard Delay Format (IEEE 1497, OVI SDF 3.0) object model, parser and writer"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+readme = "../../README.md"
+keywords = ["sdf", "eda", "timing", "verilog", "parser"]
+categories = ["parser-implementations", "science"]
+exclude = ["/tests"]
+
+[lib]
+name = "sdf"
 
 [dependencies]
 annotate-snippets.workspace = true

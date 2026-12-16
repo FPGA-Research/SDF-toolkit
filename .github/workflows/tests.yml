@@ -19,7 +19,9 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test the sdf crate
-        run: cargo test -p sdf
+        run: cargo test -p sdf-toolkit
+      - name: Build the crate as published
+        run: cargo package -p sdf-toolkit --locked
 
   lint:
     runs-on: ubuntu-latest

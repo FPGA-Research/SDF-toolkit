@@ -3,9 +3,10 @@ resolver = "3"
 members = ["crates/sdf", "crates/sdf-python"]
 
 [workspace.package]
+version = "0.4.1"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://github.com/KelvinChung2000/sdf-toolkit"
+repository = "https://github.com/FPGA-Research/SDF-toolkit"
 
 [workspace.dependencies]
 annotate-snippets = "0.12"
@@ -21,7 +22,7 @@ lalrpop = { version = "0.23.2", default-features = false, features = ["lexer", "
 lalrpop-util = "0.23.2"
 rstest = "0.29"
 pyo3 = { version = "0.30", features = ["abi3-py312"] }
-sdf = { path = "crates/sdf" }
+sdf = { package = "sdf-toolkit", path = "crates/sdf" }
 
 [profile.release]
 debug = "line-tables-only"
