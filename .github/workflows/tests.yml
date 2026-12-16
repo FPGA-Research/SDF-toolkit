@@ -39,6 +39,10 @@ jobs:
         run: uv run ruff format --check .
       - name: Type check
         run: uv run ty check
+      - name: Check that the generated part of the stub is current
+        run: |
+          uv run python scripts/entry_stub.py
+          git diff --exit-code src/sdf_toolkit/_native.pyi
       - name: Check the extension stub against the runtime
         run: uv run python -m mypy.stubtest --mypy-config-file pyproject.toml --allowlist stubtest-allowlist.txt sdf_toolkit._native
 

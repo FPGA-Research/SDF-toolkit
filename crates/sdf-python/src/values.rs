@@ -1,7 +1,7 @@
 use crate::decimal::{decimal, opt_decimal, opt_number, to_number};
 use crate::enums::Member;
 use crate::errors::{MissingDelayError, SDFModelError, UnalignableDelayError, model_error};
-use crate::model::{Model, Unwrap, dataclass_repr, kwargs};
+use crate::model::{Argument, Model, dataclass_repr, kwargs};
 use bigdecimal::ToPrimitive;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyList, PyTuple, PyType};

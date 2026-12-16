@@ -627,6 +627,7 @@ sdf-toolkit/
 ├── crates/
 │   ├── sdf/                  # Rust core: object model, parser, writer, timing graph
 │   └── sdf-python/           # PyO3 extension module sdf_toolkit._native
+├── scripts/entry_stub.py    # Generates the entry classes of _native.pyi
 ├── src/sdf_toolkit/
 │   ├── __init__.py           # Public API re-exported from every subpackage
 │   ├── _native.pyi           # Type stub of the extension module
@@ -687,9 +688,10 @@ uv run pytest                                      # tests and doctests
 cargo test -p sdf                                  # Rust tests of the core crate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+uv run python scripts/entry_stub.py                # after a change to an entry! block
 uv run pytest --cov=sdf_toolkit --cov-report=html  # with coverage
-uv run ruff check --fix src/ tests/
-uv run ruff format src/ tests/
+uv run ruff check --fix scripts/ src/ tests/
+uv run ruff format scripts/ src/ tests/
 uv run make -C docs html                           # Sphinx HTML in docs/_build/html
 ```
 

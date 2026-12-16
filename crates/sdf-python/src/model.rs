@@ -1,5 +1,5 @@
 use crate::decimal::decimal;
-use crate::enums::{Member, member};
+use crate::enums::{Member, PyEnum, member};
 use pyo3::prelude::*;
 use pyo3::pyclass::boolean_struct::True;
 use pyo3::types::{PyDict, PyString, PyTuple};
@@ -59,43 +59,80 @@ impl ToPy for TimescaleValue {
     }
 }
 
-pub trait Unwrap {
+/// A type of a constructor argument, with its names in the Python stub.
+pub trait Argument {
     type Output;
     fn unwrap_py(self) -> Self::Output;
+
+    /// The Python type the constructor takes.
+    fn takes() -> String;
+
+    /// The Python type the field reads back as.
+    fn reads() -> String {
+        Self::takes()
+    }
 }
 
-impl Unwrap for String {
+impl Argument for String {
     type Output = Self;
     fn unwrap_py(self) -> Self {
         self
     }
+
+    fn takes() -> String {
+        "str".to_owned()
+    }
 }
 
-impl<T> Unwrap for Member<T> {
+impl<T: PyEnum> Argument for Member<T> {
     type Output = T;
     fn unwrap_py(self) -> T {
         self.0
     }
+
+    fn takes() -> String {
+        T::NAME.to_owned()
+    }
 }
 
-impl<T: Unwrap> Unwrap for Option<T> {
+impl<T: Argument> Argument for Option<T> {
     type Output = Option<T::Output>;
     fn unwrap_py(self) -> Option<T::Output> {
-        self.map(Unwrap::unwrap_py)
+        self.map(Argument::unwrap_py)
+    }
+
+    fn takes() -> String {
+        format!("{} | None", T::takes())
+    }
+
+    fn reads() -> String {
+        format!("{} | None", T::reads())
     }
 }
 
-impl<T: Unwrap> Unwrap for Vec<T> {
+impl<T: Argument> Argument for Vec<T> {
     type Output = Vec<T::Output>;
     fn unwrap_py(self) -> Vec<T::Output> {
-        self.into_iter().map(Unwrap::unwrap_py).collect()
+        self.into_iter().map(Argument::unwrap_py).collect()
+    }
+
+    fn takes() -> String {
+        format!("Sequence[{}]", T::takes())
+    }
+
+    fn reads() -> String {
+        format!("tuple[{}, ...]", T::reads())
     }
 }
 
-impl<A: Unwrap, B: Unwrap> Unwrap for (A, B) {
+impl<A: Argument, B: Argument> Argument for (A, B) {
     type Output = (A::Output, B::Output);
     fn unwrap_py(self) -> Self::Output {
         (self.0.unwrap_py(), self.1.unwrap_py())
+    }
+
+    fn takes() -> String {
+        format!("tuple[{}, {}]", A::takes(), B::takes())
     }
 }
 
@@ -172,8 +209,8 @@ macro_rules! match_args {
     };
 }
 
-macro_rules! is_positional {
-    (positional) => {
+macro_rules! is_given {
+    ($option:ident) => {
         true
     };
     () => {
@@ -195,10 +232,14 @@ macro_rules! model {
         #[derive(Clone, PartialEq, Eq, Hash)]
         pub struct $class(pub $inner);
 
-        impl $crate::model::Unwrap for $class {
+        impl $crate::model::Argument for $class {
             type Output = $inner;
             fn unwrap_py(self) -> $inner {
                 self.0
+            }
+
+            fn takes() -> String {
+                $name.to_owned()
             }
         }
 
@@ -248,7 +289,7 @@ macro_rules! model {
             fn __getnewargs_ex__<'py>(
                 slf: &pyo3::Bound<'py, Self>,
             ) -> pyo3::PyResult<(pyo3::Bound<'py, pyo3::types::PyTuple>, pyo3::Bound<'py, pyo3::types::PyDict>)> {
-                $crate::model::newargs(slf, is_positional!($($positional)?))
+                $crate::model::newargs(slf, is_given!($($positional)?))
             }
 
             /// Return a copy with the given fields replaced, checked as the constructor checks them.
@@ -296,6 +337,18 @@ macro_rules! stored {
     };
 }
 
+macro_rules! default_text {
+    () => {
+        None
+    };
+    (None) => {
+        Some("None")
+    };
+    (Vec::new()) => {
+        Some("()")
+    };
+}
+
 macro_rules! entry {
     (
         $(#[doc = $doc:expr])*
@@ -304,6 +357,19 @@ macro_rules! entry {
         $(text_signature $text:literal)?
         => $new:expr
     ) => {
+        impl $crate::model::Declared for $class {
+            const PINS: bool = is_given!($($pins)?);
+
+            fn declared_fields() -> Vec<$crate::model::DeclaredField> {
+                vec![$((
+                    stringify!($field),
+                    <$ty as $crate::model::Argument>::takes(),
+                    <$ty as $crate::model::Argument>::reads(),
+                    default_text!($($default $(:: $empty ())?)?),
+                )),*]
+            }
+        }
+
         model! {
             $(#[doc = $doc])*
             struct $class($inner) as $name in $module;
@@ -313,7 +379,7 @@ macro_rules! entry {
                 #[new]
                 #[pyo3(signature = (*, $($field $(= $default $(:: $empty ())?)?),*) $(, text_signature = $text)?)]
                 fn new($($field: $ty),*) -> pyo3::PyResult<Self> {
-                    $(let $field = $crate::model::Unwrap::unwrap_py($field);)*
+                    $(let $field = $crate::model::Argument::unwrap_py($field);)*
                     $new.map(Self).map_err($crate::errors::model_error)
                 }
             }
@@ -370,6 +436,13 @@ macro_rules! aux_model_classes {
             $crate::sdffile::PyHeader
         )
     };
+}
+
+pub type DeclaredField = (&'static str, String, String, Option<&'static str>);
+
+pub trait Declared {
+    const PINS: bool;
+    fn declared_fields() -> Vec<DeclaredField>;
 }
 
 pub trait EntryClass {

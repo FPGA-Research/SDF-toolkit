@@ -1,5 +1,5 @@
 use crate::enums::Member;
-use crate::model::{ToPy, Unwrap, new_object};
+use crate::model::{Argument, ToPy, new_object};
 use crate::values::{PyDelayValues, PyValues, call_on_decimal};
 use pyo3::prelude::*;
 use sdf::{
@@ -39,13 +39,17 @@ pub enum CondArg {
     Else(PyCondElse),
 }
 
-impl Unwrap for CondArg {
+impl Argument for CondArg {
     type Output = DelayCond;
     fn unwrap_py(self) -> DelayCond {
         match self {
             Self::Cond(cond) => DelayCond::Cond(cond.0),
             Self::Else(_) => DelayCond::Else,
         }
+    }
+
+    fn takes() -> String {
+        "Cond | CondElse".to_owned()
     }
 }
 
@@ -108,13 +112,17 @@ pub enum PinArg {
     Timing(PyTimingPortSpec),
 }
 
-impl Unwrap for PinArg {
+impl Argument for PinArg {
     type Output = Pin;
     fn unwrap_py(self) -> Pin {
         match self {
             Self::Port(port) => Pin::Port(port.0),
             Self::Timing(port) => Pin::Timing(port.0),
         }
+    }
+
+    fn takes() -> String {
+        "PortSpec | TimingPortSpec".to_owned()
     }
 }
 

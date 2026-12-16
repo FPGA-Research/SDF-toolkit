@@ -12,7 +12,8 @@ mod sdffile;
 mod timingenv;
 mod values;
 
-use crate::model::{Model, kwargs};
+use crate::model::{Declared, DeclaredField, Model, kwargs};
+use pyo3::PyClass;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -68,10 +69,24 @@ fn field_values<'py>(model: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> 
     )))
 }
 
+type DeclaredEntry = (String, bool, Vec<DeclaredField>);
+
+/// Return the name, the presence of ``pins`` and the fields of each entry class, for its stub.
+#[pyfunction]
+fn _declared_entries() -> Vec<DeclaredEntry> {
+    macro_rules! declared {
+        ($($class:ty),*) => {
+            vec![$((<$class as PyClass>::NAME.to_string(), <$class>::PINS, <$class>::declared_fields())),*]
+        };
+    }
+    entry_classes!(declared)
+}
+
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(parse_sdf, module)?)?;
     module.add_function(wrap_pyfunction!(emit_sdf, module)?)?;
+    module.setattr("_declared_entries", wrap_pyfunction!(_declared_entries, module)?)?;
     module.add_class::<graph::PyTimingGraph>()?;
     module.add_class::<graph::PyArrivals>()?;
     module.add_class::<values::PyTimescale>()?;

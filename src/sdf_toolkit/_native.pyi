@@ -85,6 +85,9 @@ def emit_sdf(timings: SDFFile, *, uppercase_celltype: bool) -> str: ...
 def parse_sdf(text: str, *, standard: str | None, loose_cond: bool) -> SDFFile: ...
 def format_number(value: Decimal) -> str: ...
 def field_values(model: _Model) -> dict[str, object]: ...
+def _declared_entries() -> list[
+    tuple[str, bool, list[tuple[str, str, str, str | None]]]
+]: ...
 
 type _Entry = (
     Iopath
@@ -128,123 +131,6 @@ class _EntryBase(_Frozen):
     __match_args__: Final = ()
     type: ClassVar[EntryType]
     key: Final[ArcKey]
-
-@type_check_only
-class _PortEntry(_EntryBase):
-    pins: Final[tuple[PortSpec, ...]]
-
-@type_check_only
-class _TimingEntry(_EntryBase):
-    pins: Final[tuple[TimingPortSpec, ...]]
-
-@type_check_only
-class _DelayEntry(_PortEntry):
-    mode: Final[DelayMode]
-    delay: Final[DelayValues]
-    cond: Final[Cond | CondElse | None]
-
-@type_check_only
-class _PathPulse(_PortEntry):
-    def __new__(
-        cls,
-        *,
-        path: tuple[str, str] | None,
-        reject: Values,
-        error: Values | None = None,
-    ) -> Self: ...
-    path: Final[tuple[str, str] | None]
-    reject: Final[Values]
-    error: Final[Values | None]
-    def replace(
-        self,
-        *,
-        path: tuple[str, str] | None = ...,
-        reject: Values = ...,
-        error: Values | None = ...,
-    ) -> Self: ...
-
-@type_check_only
-class _LimitCheck(_TimingEntry):
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        limit: Values,
-    ) -> Self: ...
-    data: Final[TimingPortSpec]
-    reference: Final[TimingPortSpec]
-    limit: Final[Values]
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Self: ...
-
-@type_check_only
-class _CondPairCheck(_TimingEntry):
-    data: Final[TimingPortSpec]
-    reference: Final[TimingPortSpec]
-    scond: Final[Cond | None]
-    ccond: Final[Cond | None]
-
-@type_check_only
-class _OnePortCheck(_TimingEntry):
-    def __new__(cls, *, port: TimingPortSpec, limit: Values) -> Self: ...
-    port: Final[TimingPortSpec]
-    limit: Final[Values]
-    def replace(self, *, port: TimingPortSpec = ..., limit: Values = ...) -> Self: ...
-
-@type_check_only
-class _PathSetConstraint(_PortEntry):
-    def __new__(
-        cls,
-        *,
-        paths: Sequence[ConstraintPath],
-        rise: Values,
-        fall: Values | None = None,
-    ) -> Self: ...
-    paths: Final[tuple[ConstraintPath, ...]]
-    rise: Final[Values]
-    fall: Final[Values | None]
-    def replace(
-        self,
-        *,
-        paths: Sequence[ConstraintPath] = ...,
-        rise: Values = ...,
-        fall: Values | None = ...,
-    ) -> Self: ...
-
-@type_check_only
-class _EdgeEnv(_PortEntry):
-    def __new__(
-        cls,
-        *,
-        port: str,
-        earliest_rise: Values,
-        latest_rise: Values,
-        earliest_fall: Values,
-        latest_fall: Values,
-        reference: PortSpec | None = None,
-    ) -> Self: ...
-    port: Final[str]
-    earliest_rise: Final[Values]
-    latest_rise: Final[Values]
-    earliest_fall: Final[Values]
-    latest_fall: Final[Values]
-    reference: Final[PortSpec | None]
-    def replace(
-        self,
-        *,
-        port: str = ...,
-        earliest_rise: Values = ...,
-        latest_rise: Values = ...,
-        earliest_fall: Values = ...,
-        latest_fall: Values = ...,
-        reference: PortSpec | None = ...,
-    ) -> Self: ...
 
 @final
 class Arrivals:
@@ -383,9 +269,9 @@ class Values(_Frozen):
     __match_args__: Final = ("min", "typ", "max")
     def __new__(
         cls,
-        min: Number | None = None,  # noqa: A002
+        min: Number | None = None,
         typ: Number | None = None,
-        max: Number | None = None,  # noqa: A002
+        max: Number | None = None,
     ) -> Values: ...
     @classmethod
     def uniform(cls, value: Number) -> Values: ...
@@ -405,9 +291,9 @@ class Values(_Frozen):
     def replace(
         self,
         *,
-        min: Number | None = ...,  # noqa: A002
+        min: Number | None = ...,
         typ: Number | None = ...,
-        max: Number | None = ...,  # noqa: A002
+        max: Number | None = ...,
     ) -> Values: ...
 
 @final
@@ -540,7 +426,7 @@ class ArcKey(_Frozen):
     __match_args__: Final = ("type", "pins", "cond", "mode", "scond", "ccond", "name")
     def __new__(
         cls,
-        type: EntryType,  # noqa: A002
+        type: EntryType,
         pins: Sequence[PortSpec | TimingPortSpec],
         cond: Cond | CondElse | None,
         mode: DelayMode | None,
@@ -558,7 +444,7 @@ class ArcKey(_Frozen):
     def replace(
         self,
         *,
-        type: EntryType = ...,  # noqa: A002
+        type: EntryType = ...,
         pins: Sequence[PortSpec | TimingPortSpec] = ...,
         cond: Cond | CondElse | None = ...,
         mode: DelayMode | None = ...,
@@ -566,278 +452,6 @@ class ArcKey(_Frozen):
         ccond: Cond | None = ...,
         name: str | None = ...,
     ) -> ArcKey: ...
-
-@final
-class Iopath(_DelayEntry):
-    def __new__(
-        cls,
-        *,
-        mode: DelayMode,
-        delay: DelayValues,
-        cond: Cond | CondElse | None = None,
-        input: PortSpec,  # noqa: A002
-        output: PortSpec,
-        retain: Sequence[Retain] = (),
-    ) -> Iopath: ...
-    input: Final[PortSpec]
-    output: Final[PortSpec]
-    retain: Final[tuple[Retain, ...]]
-    def replace(
-        self,
-        *,
-        mode: DelayMode = ...,
-        delay: DelayValues = ...,
-        cond: Cond | CondElse | None = ...,
-        input: PortSpec = ...,  # noqa: A002
-        output: PortSpec = ...,
-        retain: Sequence[Retain] = ...,
-    ) -> Iopath: ...
-
-@final
-class Port(_DelayEntry):
-    def __new__(
-        cls,
-        *,
-        mode: DelayMode,
-        delay: DelayValues,
-        cond: Cond | CondElse | None = None,
-        port: PortSpec,
-    ) -> Port: ...
-    port: Final[PortSpec]
-    def replace(
-        self,
-        *,
-        mode: DelayMode = ...,
-        delay: DelayValues = ...,
-        cond: Cond | CondElse | None = ...,
-        port: PortSpec = ...,
-    ) -> Port: ...
-
-@final
-class Interconnect(_DelayEntry):
-    def __new__(
-        cls,
-        *,
-        mode: DelayMode,
-        delay: DelayValues,
-        cond: Cond | CondElse | None = None,
-        source: PortSpec,
-        load: PortSpec,
-    ) -> Interconnect: ...
-    source: Final[PortSpec]
-    load: Final[PortSpec]
-    def replace(
-        self,
-        *,
-        mode: DelayMode = ...,
-        delay: DelayValues = ...,
-        cond: Cond | CondElse | None = ...,
-        source: PortSpec = ...,
-        load: PortSpec = ...,
-    ) -> Interconnect: ...
-
-@final
-class Device(_DelayEntry):
-    def __new__(
-        cls,
-        *,
-        mode: DelayMode,
-        delay: DelayValues,
-        cond: Cond | CondElse | None = None,
-        output: PortSpec | None,
-    ) -> Device: ...
-    output: Final[PortSpec | None]
-    def replace(
-        self,
-        *,
-        mode: DelayMode = ...,
-        delay: DelayValues = ...,
-        cond: Cond | CondElse | None = ...,
-        output: PortSpec | None = ...,
-    ) -> Device: ...
-
-@final
-class NetDelay(_DelayEntry):
-    def __new__(
-        cls,
-        *,
-        mode: DelayMode,
-        delay: DelayValues,
-        cond: Cond | CondElse | None = None,
-        net: str,
-    ) -> NetDelay: ...
-    net: Final[str]
-    def replace(
-        self,
-        *,
-        mode: DelayMode = ...,
-        delay: DelayValues = ...,
-        cond: Cond | CondElse | None = ...,
-        net: str = ...,
-    ) -> NetDelay: ...
-
-@final
-class PathPulse(_PathPulse): ...
-
-@final
-class PathPulsePercent(_PathPulse): ...
-
-@final
-class Setup(_LimitCheck): ...
-
-@final
-class Hold(_LimitCheck): ...
-
-@final
-class Recovery(_LimitCheck): ...
-
-@final
-class Removal(_LimitCheck): ...
-
-@final
-class SetupHold(_CondPairCheck):
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        scond: Cond | None = None,
-        ccond: Cond | None = None,
-        setup: Values,
-        hold: Values,
-    ) -> SetupHold: ...
-    setup: Final[Values]
-    hold: Final[Values]
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        scond: Cond | None = ...,
-        ccond: Cond | None = ...,
-        setup: Values = ...,
-        hold: Values = ...,
-    ) -> SetupHold: ...
-
-@final
-class Recrem(_CondPairCheck):
-    def __new__(
-        cls,
-        *,
-        data: TimingPortSpec,
-        reference: TimingPortSpec,
-        scond: Cond | None = None,
-        ccond: Cond | None = None,
-        recovery: Values,
-        removal: Values,
-    ) -> Recrem: ...
-    recovery: Final[Values]
-    removal: Final[Values]
-    def replace(
-        self,
-        *,
-        data: TimingPortSpec = ...,
-        reference: TimingPortSpec = ...,
-        scond: Cond | None = ...,
-        ccond: Cond | None = ...,
-        recovery: Values = ...,
-        removal: Values = ...,
-    ) -> Recrem: ...
-
-@final
-class Skew(_TimingEntry):
-    def __new__(
-        cls,
-        *,
-        stamp: TimingPortSpec,
-        check: TimingPortSpec,
-        limit: Values,
-    ) -> Skew: ...
-    stamp: Final[TimingPortSpec]
-    check: Final[TimingPortSpec]
-    limit: Final[Values]
-    def replace(
-        self,
-        *,
-        stamp: TimingPortSpec = ...,
-        check: TimingPortSpec = ...,
-        limit: Values = ...,
-    ) -> Skew: ...
-
-@final
-class BidirectSkew(_TimingEntry):
-    def __new__(
-        cls,
-        *,
-        first: TimingPortSpec,
-        second: TimingPortSpec,
-        first_limit: Values,
-        second_limit: Values,
-    ) -> BidirectSkew: ...
-    first: Final[TimingPortSpec]
-    second: Final[TimingPortSpec]
-    first_limit: Final[Values]
-    second_limit: Final[Values]
-    def replace(
-        self,
-        *,
-        first: TimingPortSpec = ...,
-        second: TimingPortSpec = ...,
-        first_limit: Values = ...,
-        second_limit: Values = ...,
-    ) -> BidirectSkew: ...
-
-@final
-class NoChange(_TimingEntry):
-    def __new__(
-        cls,
-        *,
-        control: TimingPortSpec,
-        data: TimingPortSpec,
-        setup: Values,
-        hold: Values,
-    ) -> NoChange: ...
-    control: Final[TimingPortSpec]
-    data: Final[TimingPortSpec]
-    setup: Final[Values]
-    hold: Final[Values]
-    def replace(
-        self,
-        *,
-        control: TimingPortSpec = ...,
-        data: TimingPortSpec = ...,
-        setup: Values = ...,
-        hold: Values = ...,
-    ) -> NoChange: ...
-
-@final
-class Width(_OnePortCheck): ...
-
-@final
-class Period(_OnePortCheck): ...
-
-@final
-class PathConstraint(_EntryBase):
-    def __new__(
-        cls,
-        *,
-        ports: Sequence[str],
-        rise: Values,
-        fall: Values,
-        name: str | None = None,
-    ) -> PathConstraint: ...
-    ports: Final[tuple[str, ...]]
-    rise: Final[Values]
-    fall: Final[Values]
-    name: Final[str | None]
-    def replace(
-        self,
-        *,
-        ports: Sequence[str] = ...,
-        rise: Values = ...,
-        fall: Values = ...,
-        name: str | None = ...,
-    ) -> PathConstraint: ...
 
 @final
 class ConstraintPath(_Frozen):
@@ -848,76 +462,6 @@ class ConstraintPath(_Frozen):
     def replace(self, *, start: str = ..., end: str = ...) -> ConstraintPath: ...
 
 @final
-class SumConstraint(_PathSetConstraint): ...
-
-@final
-class DiffConstraint(_PathSetConstraint): ...
-
-@final
-class PeriodConstraint(_PortEntry):
-    def __new__(
-        cls,
-        *,
-        port: str,
-        limit: Values,
-        exception: Sequence[str] = (),
-    ) -> PeriodConstraint: ...
-    port: Final[str]
-    limit: Final[Values]
-    exception: Final[tuple[str, ...]]
-    def replace(
-        self,
-        *,
-        port: str = ...,
-        limit: Values = ...,
-        exception: Sequence[str] = ...,
-    ) -> PeriodConstraint: ...
-
-@final
-class SkewConstraint(_PortEntry):
-    def __new__(cls, *, port: PortSpec, limit: Values) -> SkewConstraint: ...
-    port: Final[PortSpec]
-    limit: Final[Values]
-    def replace(
-        self, *, port: PortSpec = ..., limit: Values = ...
-    ) -> SkewConstraint: ...
-
-@final
-class Arrival(_EdgeEnv): ...
-
-@final
-class Departure(_EdgeEnv): ...
-
-@final
-class Slack(_PortEntry):
-    def __new__(
-        cls,
-        *,
-        port: str,
-        rise_setup: Values,
-        fall_setup: Values,
-        rise_hold: Values,
-        fall_hold: Values,
-        period: Number | None = None,
-    ) -> Slack: ...
-    port: Final[str]
-    rise_setup: Final[Values]
-    fall_setup: Final[Values]
-    rise_hold: Final[Values]
-    fall_hold: Final[Values]
-    period: Final[Decimal | None]
-    def replace(
-        self,
-        *,
-        port: str = ...,
-        rise_setup: Values = ...,
-        fall_setup: Values = ...,
-        rise_hold: Values = ...,
-        fall_hold: Values = ...,
-        period: Number | None = ...,
-    ) -> Slack: ...
-
-@final
 class WaveformEdge(_Frozen):
     __match_args__: Final = ("edge", "offsets")
     def __new__(cls, edge: EdgeType, offsets: Sequence[Number]) -> WaveformEdge: ...
@@ -926,32 +470,6 @@ class WaveformEdge(_Frozen):
     def replace(
         self, *, edge: EdgeType = ..., offsets: Sequence[Number] = ...
     ) -> WaveformEdge: ...
-
-@final
-class Waveform(_PortEntry):
-    def __new__(
-        cls, *, port: str, period: Number, edges: Sequence[WaveformEdge]
-    ) -> Waveform: ...
-    port: Final[str]
-    period: Final[Decimal]
-    edges: Final[tuple[WaveformEdge, ...]]
-    def replace(
-        self,
-        *,
-        port: str = ...,
-        period: Number = ...,
-        edges: Sequence[WaveformEdge] = ...,
-    ) -> Waveform: ...
-
-@final
-class Label(_EntryBase):
-    def __new__(cls, *, name: str, mode: DelayMode, delay: DelayValues) -> Label: ...
-    name: Final[str]
-    mode: Final[DelayMode]
-    delay: Final[DelayValues]
-    def replace(
-        self, *, name: str = ..., mode: DelayMode = ..., delay: DelayValues = ...
-    ) -> Label: ...
 
 @final
 class SDFHeader(_Frozen):
@@ -1016,3 +534,588 @@ class SDFHeader(_Frozen):
         temperature: str | None = ...,
         timescale: Timescale | None = ...,
     ) -> SDFHeader: ...
+
+# Generated by scripts/entry_stub.py from the entry! declarations.
+
+@final
+class Iopath(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        input: PortSpec,
+        output: PortSpec,
+        retain: Sequence[Retain] = (),
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    cond: Final[Cond | CondElse | None]
+    input: Final[PortSpec]
+    output: Final[PortSpec]
+    retain: Final[tuple[Retain, ...]]
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        input: PortSpec = ...,
+        output: PortSpec = ...,
+        retain: Sequence[Retain] = ...,
+    ) -> Self: ...
+
+@final
+class Interconnect(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        source: PortSpec,
+        load: PortSpec,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    cond: Final[Cond | CondElse | None]
+    source: Final[PortSpec]
+    load: Final[PortSpec]
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        source: PortSpec = ...,
+        load: PortSpec = ...,
+    ) -> Self: ...
+
+@final
+class Port(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        port: PortSpec,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    cond: Final[Cond | CondElse | None]
+    port: Final[PortSpec]
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        port: PortSpec = ...,
+    ) -> Self: ...
+
+@final
+class Device(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        output: PortSpec | None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    cond: Final[Cond | CondElse | None]
+    output: Final[PortSpec | None]
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        output: PortSpec | None = ...,
+    ) -> Self: ...
+
+@final
+class NetDelay(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        mode: DelayMode,
+        delay: DelayValues,
+        cond: Cond | CondElse | None = None,
+        net: str,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    cond: Final[Cond | CondElse | None]
+    net: Final[str]
+    def replace(
+        self,
+        *,
+        mode: DelayMode = ...,
+        delay: DelayValues = ...,
+        cond: Cond | CondElse | None = ...,
+        net: str = ...,
+    ) -> Self: ...
+
+@final
+class PathPulse(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        path: tuple[str, str] | None,
+        reject: Values,
+        error: Values | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    path: Final[tuple[str, str] | None]
+    reject: Final[Values]
+    error: Final[Values | None]
+    def replace(
+        self,
+        *,
+        path: tuple[str, str] | None = ...,
+        reject: Values = ...,
+        error: Values | None = ...,
+    ) -> Self: ...
+
+@final
+class PathPulsePercent(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        path: tuple[str, str] | None,
+        reject: Values,
+        error: Values | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    path: Final[tuple[str, str] | None]
+    reject: Final[Values]
+    error: Final[Values | None]
+    def replace(
+        self,
+        *,
+        path: tuple[str, str] | None = ...,
+        reject: Values = ...,
+        error: Values | None = ...,
+    ) -> Self: ...
+
+@final
+class Setup(_EntryBase):
+    def __new__(
+        cls, *, data: TimingPortSpec, reference: TimingPortSpec, limit: Values
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Self: ...
+
+@final
+class Hold(_EntryBase):
+    def __new__(
+        cls, *, data: TimingPortSpec, reference: TimingPortSpec, limit: Values
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Self: ...
+
+@final
+class SetupHold(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        scond: Cond | None = None,
+        ccond: Cond | None = None,
+        setup: Values,
+        hold: Values,
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    scond: Final[Cond | None]
+    ccond: Final[Cond | None]
+    setup: Final[Values]
+    hold: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        scond: Cond | None = ...,
+        ccond: Cond | None = ...,
+        setup: Values = ...,
+        hold: Values = ...,
+    ) -> Self: ...
+
+@final
+class Recovery(_EntryBase):
+    def __new__(
+        cls, *, data: TimingPortSpec, reference: TimingPortSpec, limit: Values
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Self: ...
+
+@final
+class Removal(_EntryBase):
+    def __new__(
+        cls, *, data: TimingPortSpec, reference: TimingPortSpec, limit: Values
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Self: ...
+
+@final
+class Recrem(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        data: TimingPortSpec,
+        reference: TimingPortSpec,
+        scond: Cond | None = None,
+        ccond: Cond | None = None,
+        recovery: Values,
+        removal: Values,
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    data: Final[TimingPortSpec]
+    reference: Final[TimingPortSpec]
+    scond: Final[Cond | None]
+    ccond: Final[Cond | None]
+    recovery: Final[Values]
+    removal: Final[Values]
+    def replace(
+        self,
+        *,
+        data: TimingPortSpec = ...,
+        reference: TimingPortSpec = ...,
+        scond: Cond | None = ...,
+        ccond: Cond | None = ...,
+        recovery: Values = ...,
+        removal: Values = ...,
+    ) -> Self: ...
+
+@final
+class Width(_EntryBase):
+    def __new__(cls, *, port: TimingPortSpec, limit: Values) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    port: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(self, *, port: TimingPortSpec = ..., limit: Values = ...) -> Self: ...
+
+@final
+class Period(_EntryBase):
+    def __new__(cls, *, port: TimingPortSpec, limit: Values) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    port: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(self, *, port: TimingPortSpec = ..., limit: Values = ...) -> Self: ...
+
+@final
+class Skew(_EntryBase):
+    def __new__(
+        cls, *, stamp: TimingPortSpec, check: TimingPortSpec, limit: Values
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    stamp: Final[TimingPortSpec]
+    check: Final[TimingPortSpec]
+    limit: Final[Values]
+    def replace(
+        self,
+        *,
+        stamp: TimingPortSpec = ...,
+        check: TimingPortSpec = ...,
+        limit: Values = ...,
+    ) -> Self: ...
+
+@final
+class BidirectSkew(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        first: TimingPortSpec,
+        second: TimingPortSpec,
+        first_limit: Values,
+        second_limit: Values,
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    first: Final[TimingPortSpec]
+    second: Final[TimingPortSpec]
+    first_limit: Final[Values]
+    second_limit: Final[Values]
+    def replace(
+        self,
+        *,
+        first: TimingPortSpec = ...,
+        second: TimingPortSpec = ...,
+        first_limit: Values = ...,
+        second_limit: Values = ...,
+    ) -> Self: ...
+
+@final
+class NoChange(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        control: TimingPortSpec,
+        data: TimingPortSpec,
+        setup: Values,
+        hold: Values,
+    ) -> Self: ...
+    pins: Final[tuple[TimingPortSpec, ...]]
+    control: Final[TimingPortSpec]
+    data: Final[TimingPortSpec]
+    setup: Final[Values]
+    hold: Final[Values]
+    def replace(
+        self,
+        *,
+        control: TimingPortSpec = ...,
+        data: TimingPortSpec = ...,
+        setup: Values = ...,
+        hold: Values = ...,
+    ) -> Self: ...
+
+@final
+class PathConstraint(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        ports: Sequence[str],
+        rise: Values,
+        fall: Values,
+        name: str | None = None,
+    ) -> Self: ...
+    ports: Final[tuple[str, ...]]
+    rise: Final[Values]
+    fall: Final[Values]
+    name: Final[str | None]
+    def replace(
+        self,
+        *,
+        ports: Sequence[str] = ...,
+        rise: Values = ...,
+        fall: Values = ...,
+        name: str | None = ...,
+    ) -> Self: ...
+
+@final
+class SumConstraint(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        paths: Sequence[ConstraintPath],
+        rise: Values,
+        fall: Values | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    paths: Final[tuple[ConstraintPath, ...]]
+    rise: Final[Values]
+    fall: Final[Values | None]
+    def replace(
+        self,
+        *,
+        paths: Sequence[ConstraintPath] = ...,
+        rise: Values = ...,
+        fall: Values | None = ...,
+    ) -> Self: ...
+
+@final
+class DiffConstraint(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        paths: Sequence[ConstraintPath],
+        rise: Values,
+        fall: Values | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    paths: Final[tuple[ConstraintPath, ...]]
+    rise: Final[Values]
+    fall: Final[Values | None]
+    def replace(
+        self,
+        *,
+        paths: Sequence[ConstraintPath] = ...,
+        rise: Values = ...,
+        fall: Values | None = ...,
+    ) -> Self: ...
+
+@final
+class PeriodConstraint(_EntryBase):
+    def __new__(
+        cls, *, port: str, limit: Values, exception: Sequence[str] = ()
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    port: Final[str]
+    limit: Final[Values]
+    exception: Final[tuple[str, ...]]
+    def replace(
+        self, *, port: str = ..., limit: Values = ..., exception: Sequence[str] = ...
+    ) -> Self: ...
+
+@final
+class SkewConstraint(_EntryBase):
+    def __new__(cls, *, port: PortSpec, limit: Values) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    port: Final[PortSpec]
+    limit: Final[Values]
+    def replace(self, *, port: PortSpec = ..., limit: Values = ...) -> Self: ...
+
+@final
+class Arrival(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        port: str,
+        earliest_rise: Values,
+        latest_rise: Values,
+        earliest_fall: Values,
+        latest_fall: Values,
+        reference: PortSpec | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    port: Final[str]
+    earliest_rise: Final[Values]
+    latest_rise: Final[Values]
+    earliest_fall: Final[Values]
+    latest_fall: Final[Values]
+    reference: Final[PortSpec | None]
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        earliest_rise: Values = ...,
+        latest_rise: Values = ...,
+        earliest_fall: Values = ...,
+        latest_fall: Values = ...,
+        reference: PortSpec | None = ...,
+    ) -> Self: ...
+
+@final
+class Departure(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        port: str,
+        earliest_rise: Values,
+        latest_rise: Values,
+        earliest_fall: Values,
+        latest_fall: Values,
+        reference: PortSpec | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    port: Final[str]
+    earliest_rise: Final[Values]
+    latest_rise: Final[Values]
+    earliest_fall: Final[Values]
+    latest_fall: Final[Values]
+    reference: Final[PortSpec | None]
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        earliest_rise: Values = ...,
+        latest_rise: Values = ...,
+        earliest_fall: Values = ...,
+        latest_fall: Values = ...,
+        reference: PortSpec | None = ...,
+    ) -> Self: ...
+
+@final
+class Slack(_EntryBase):
+    def __new__(
+        cls,
+        *,
+        port: str,
+        rise_setup: Values,
+        fall_setup: Values,
+        rise_hold: Values,
+        fall_hold: Values,
+        period: Number | None = None,
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    port: Final[str]
+    rise_setup: Final[Values]
+    fall_setup: Final[Values]
+    rise_hold: Final[Values]
+    fall_hold: Final[Values]
+    period: Final[Decimal | None]
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        rise_setup: Values = ...,
+        fall_setup: Values = ...,
+        rise_hold: Values = ...,
+        fall_hold: Values = ...,
+        period: Number | None = ...,
+    ) -> Self: ...
+
+@final
+class Waveform(_EntryBase):
+    def __new__(
+        cls, *, port: str, period: Number, edges: Sequence[WaveformEdge]
+    ) -> Self: ...
+    pins: Final[tuple[PortSpec, ...]]
+    port: Final[str]
+    period: Final[Decimal]
+    edges: Final[tuple[WaveformEdge, ...]]
+    def replace(
+        self,
+        *,
+        port: str = ...,
+        period: Number = ...,
+        edges: Sequence[WaveformEdge] = ...,
+    ) -> Self: ...
+
+@final
+class Label(_EntryBase):
+    def __new__(cls, *, name: str, mode: DelayMode, delay: DelayValues) -> Self: ...
+    name: Final[str]
+    mode: Final[DelayMode]
+    delay: Final[DelayValues]
+    def replace(
+        self, *, name: str = ..., mode: DelayMode = ..., delay: DelayValues = ...
+    ) -> Self: ...

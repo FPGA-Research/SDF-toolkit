@@ -1,5 +1,5 @@
 use crate::errors::SDFModelError;
-use crate::model::Unwrap;
+use crate::model::Argument;
 use bigdecimal::BigDecimal;
 use bigdecimal::num_bigint::BigInt;
 use pyo3::exceptions::PyTypeError;
@@ -66,10 +66,18 @@ impl<'a, 'py> FromPyObject<'a, 'py> for PyNumber {
     }
 }
 
-impl Unwrap for PyNumber {
+impl Argument for PyNumber {
     type Output = Number;
     fn unwrap_py(self) -> Number {
         self.0
+    }
+
+    fn takes() -> String {
+        "Number".to_owned()
+    }
+
+    fn reads() -> String {
+        "Decimal".to_owned()
     }
 }
 
