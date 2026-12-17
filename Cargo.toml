@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/sdf", "crates/sdf-python"]
 
 [workspace.package]
-version = "0.4.1"
+version = "1.0.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/FPGA-Research/SDF-toolkit"
