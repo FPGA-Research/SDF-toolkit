@@ -8,7 +8,7 @@ A Python library and CLI to parse, analyse and transform Standard Delay Format
 (SDF) timing annotation files, with a Rust core.
 
 The SDF object model, the parser, the writer and the timing graph live in
-`sdf`, a Rust crate with no Python dependency, so a Rust project links it
+`sdf-toolkit`, a Rust crate with no Python dependency, so a Rust project links it
 directly.
 [LALRPOP](https://github.com/lalrpop/lalrpop)
 generates its LALR(1) parser. The Python package `sdf_toolkit` is the front
@@ -44,12 +44,12 @@ and `port-to-interconnect` commands and the `annotate_verilog` and
 
 ## Rust crate
 
-The `sdf` crate in `crates/sdf` holds the object model, the builder, the
-parser and the writer. It is not on crates.io; depend on it from Git:
+The `sdf-toolkit` crate in `crates/sdf` holds the object model, the builder,
+the parser and the writer. It has the version of the Python package, and code
+imports it as `sdf`:
 
-```toml
-[dependencies]
-sdf = { git = "https://github.com/KelvinChung2000/sdf-toolkit" }
+```bash
+cargo add sdf-toolkit
 ```
 
 Numbers are `sdf::Number`, an exact decimal that keeps the digits and the
@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         timescale: Some(Timescale { value: TimescaleValue::One, unit: TimeUnit::Ps }),
         ..Header::default()
     });
-    let delay = Values { min: Some("12".parse::<Number>()?), typ: None, max: Some("15".parse::<Number>()?) };
+    let delay = Values { min: Some(Number::from(12)), typ: None, max: Some(Number::from(15)) };
     builder.add_cell("BUF", "u0").add(Iopath {
         mode: DelayMode::Absolute,
         delay: DelayValues::of([delay])?,
@@ -680,12 +680,12 @@ sdf-toolkit/
 ## Development
 
 ```bash
-git clone https://github.com/KelvinChung2000/sdf-toolkit.git
-cd sdf-toolkit
+git clone https://github.com/FPGA-Research/SDF-toolkit.git
+cd SDF-toolkit
 uv sync --extra docs                               # builds the extension module with maturin
 
 uv run pytest                                      # tests and doctests
-cargo test -p sdf                                  # Rust tests of the core crate
+cargo test -p sdf-toolkit                          # Rust tests of the core crate
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 uv run python scripts/entry_stub.py                # after a change to an entry! block

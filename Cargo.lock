@@ -606,8 +606,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
-name = "sdf"
-version = "0.1.0"
+name = "sdf-python"
+version = "0.4.1"
+dependencies = [
+ "bigdecimal",
+ "pyo3",
+ "sdf-toolkit",
+ "strum",
+]
+
+[[package]]
+name = "sdf-toolkit"
+version = "0.4.1"
 dependencies = [
  "annotate-snippets",
  "bigdecimal",
@@ -621,16 +631,6 @@ dependencies = [
  "strum",
  "thiserror",
  "unicode-general-category",
-]
-
-[[package]]
-name = "sdf-python"
-version = "0.1.0"
-dependencies = [
- "bigdecimal",
- "pyo3",
- "sdf",
- "strum",
 ]
 
 [[package]]

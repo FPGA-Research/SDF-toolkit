@@ -8,6 +8,7 @@ Yosys report the bare name, and a user types the bare name, so every
 comparison against them goes through {func}`sdf_unescape`.
 """
 
+import re
 import string
 
 from sdf_toolkit.core.enums import Divider
@@ -68,6 +69,25 @@ def sdf_escape(name: str) -> str:
     g\[0\]\.u_inv
     """
     return "".join(c if c in _PLAIN else f"\\{c}" for c in name)
+
+
+_BIT_SELECT = re.compile(r"(?P<port>.+)\[(?P<bit>[0-9]+)\]", re.DOTALL)
+
+
+def sdf_escape_port(name: str) -> str:
+    r"""Escape the bare port *name*, keeping a trailing ``[n]`` as its bit-select.
+
+    Examples
+    --------
+    >>> print(sdf_escape_port("a.b[3]"))
+    a\.b[3]
+    >>> print(sdf_escape_port("d[3:0]"))
+    d\[3\:0\]
+    """
+    match = _BIT_SELECT.fullmatch(name)
+    if match is None:
+        return sdf_escape(name)
+    return f"{sdf_escape(match['port'])}[{match['bit']}]"
 
 
 def split_path(path: str, divider: Divider) -> tuple[str, ...]:
